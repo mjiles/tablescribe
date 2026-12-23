@@ -170,7 +170,7 @@ const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
 const VOICES = "~voices";
 let tab = "lines", brief = null;
-let onlyDoubt = false, query = "", many = null, drafts = new Map(), sending = null, saving = false;
+let onlyDoubt = false, query = "", drafts = new Map(), sending = null, saving = false, waiting = [], outcome = null;
 
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -246,7 +246,7 @@ async function refresh(data) {
 async function go(sid) {
   if (sid === current) return;
   stopSound();
-  current = sid; script = null; openId = null; many = null; drafts.clear(); query = ""; view = ""; tab = "lines"; brief = null;
+  current = sid; script = null; openId = null; outcome = null; waiting = []; drafts.clear(); query = ""; view = ""; tab = "lines"; brief = null;
   history.replaceState(null, "", "#" + sid);
   drawList(); await guard(show)(); main.scrollTop = 0;
 }
@@ -275,7 +275,7 @@ async function show() {
 /* ---- transcript ---- */
 async function pick(name) {
   if (tab === name) return;
-  stopSound(); openId = null; many = null; tab = name;
+  stopSound(); openId = null; tab = name;
   await show(); main.scrollTop = 0;
 }
 function drawScript(s) {
@@ -331,17 +331,29 @@ function drawSummary(s) {
     ...(brief.story.length ? [el("h3", {}, "Check these first"),
       el("p", {class: "hint"}, "The story depends on who said these."), ...list(brief.story)] : []),
     ...(brief.teach.length ? [el("h3", {}, "Teach me these voices"),
-      el("p", {class: "hint"}, "Clear lines from people I know least. Naming them helps every session."), ...list(brief.teach)] : []),
+      el("p", {class: "hint"}, "Lines that sound like one person, from the people I know least. Each one helps every session."), ...list(brief.teach)] : []),
     ...(asks.length ? [el("div", {class: "acts", style: "margin-top:22px"},
-      el("button", {onclick: guard(recheck)}, "Use my answers on the rest of this session"),
-      el("span", {class: "hint"}, "Matches the voices again. Lines you checked stay as they are."))] : []),
+      el("button", {id: "recheck", onclick: recheck}, "Use my answers on the rest of this session"),
+      el("span", {class: "hint"}, "Matches the voices again. Lines you checked stay as they are.")),
+      el("div", {id: "outcome", role: "status"}, ...drawOutcome())] : []),
   ].filter(Boolean);
 }
+function drawOutcome() {
+  if (!outcome) return [];
+  const {changed, alone, together} = outcome, n = changed.length;
+  return [el("p", {}, el("b", {}, n ? `Done. ${n} ${n === 1 ? "line has" : "lines have"} a new speaker:` : "Done. No other lines changed.")),
+    ...changed.slice(0, 30).map(id => line(id)).filter(Boolean).map(l => el("div", {class: "events"}, el("button", {class: "row", title: "Go to this line", onclick: guard(() => jump(l.id))},
+      el("span", {class: "time"}, clock(l.start)), el("span", {class: "words"}, el("b", {}, (l.who.join(", ") || "Unknown voice") + ": "), l.text)))),
+    el("p", {class: "hint"}, `I learn a voice only from lines with one person talking. In this session you have given me ${alone} of those, and ${together} with several people or a guest.`)];
+}
 async function recheck() {
-  const sid = current, {changed} = await on(sid, "recheck", {});
-  if (sid !== current) return;
-  openId = null; many = null; script = null; await refresh();
-  toast(changed ? `${changed} ${changed === 1 ? "line has" : "lines have"} a new speaker.` : "No lines changed.");
+  const sid = current, b = $("recheck"); b.disabled = true; b.textContent = "Matching the voices again\u2026";
+  try {
+    const got = await on(sid, "recheck", {});
+    if (sid !== current) return;
+    openId = null; script = null; outcome = got; await refresh();
+    $("outcome")?.scrollIntoView({block: "center"});
+  } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Use my answers on the rest of this session"; }
 }
 async function update() { await refresh(await on(current, "finish", {anyway: true})); }
 function drawNotice(s) {
@@ -383,21 +395,17 @@ function drawFix(l) {
   const text = el("textarea", {rows: 2, "aria-label": "Words on this line", spellcheck: "true",
     oninput: e => drafts.set(l.id, e.target.value),
     onkeydown: e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault();
-      if (many) saveMany(l); else if (l.who.length) save(l, l.who[0] === "Guest" ? [] : l.who); else toast("Pick who spoke, and the words are saved too."); } }});
+      if (l.pair.length) save(l, l.pair); else if (l.who.length) save(l, l.who[0] === "Guest" ? [] : l.who); else toast("Pick who spoke, and the words are saved too."); } }});
   text.value = drafts.get(l.id) ?? l.text;
   const chips = [...state.people, "Guest"].map((p, i) => el("button", {
-    style: `--c:${color(p)}`, "aria-pressed": String(many ? many.has(p) : l.who.includes(p)), disabled: !!many && p === "Guest",
-    onclick: () => { if (many) { many.has(p) ? many.delete(p) : many.add(p); redraw(l.id); focusChip(l.id, i); } else save(l, p === "Guest" ? [] : [p]); }},
+    style: `--c:${color(p)}`, "aria-pressed": String(l.checked && l.who.includes(p)), onclick: () => toggle(l.id, p)},
     p, i < 9 && el("kbd", {}, p === "Guest" ? "G" : String(i + 1))));
   return el("div", {class: "fix"},
-    many ? el("p", {class: "hint"}, "Pick everyone who spoke, then save.") : drawConfirm(l),
+    drawConfirm(l),
     el("div", {class: "people"}, ...chips),
-    !many && drawAs(l),
+    drawAs(l),
     text,
     el("div", {class: "acts"},
-      many ? el("button", {class: "main", disabled: many.size < 2, onclick: () => saveMany(l)}, "Save") : null,
-      el("button", {class: "plain", onclick: () => { many = many ? null : new Set(l.who.filter(p => state.people.includes(p))); redraw(l.id); node(l.id).querySelector(".people button").focus(); }},
-        many ? "Just one person" : "Several people spoke"),
       el("button", {class: "plain", onclick: () => play(l, false, node(l.id))}, "Hear it again"),
       el("button", {class: "plain", onclick: () => play(l, true, node(l.id))}, "Hear more around it"),
       l.undo && el("button", {class: "plain", onclick: guard(() => undo(l))}, "Undo"),
@@ -406,16 +414,20 @@ function drawFix(l) {
 function drawConfirm(l) {
   const known = l.who.length === 1 && state.people.includes(l.who[0]) ? l.who[0] : null;
   if (l.checked) return el("div", {class: "confirm"},
-    el("p", {class: "ok"}, `\u2713 Saved. You said this was ${l.who.join(" and ")}.`),
+    el("p", {class: "ok"}, `\u2713 Saved: ${l.who.join(" and ")}`),
     el("button", {class: "main", onclick: nextDoubt}, "Next one to check", el("kbd", {}, "N")),
-    el("span", {class: "hint"}, "Wrong? Pick another name."));
-  if (!known) return el("div", {class: "confirm"}, el("p", {}, "I could not tell who this is. Who spoke?"));
+    el("span", {class: "hint"}, "Someone else talking too? Click them as well. Click a name again to remove it."));
+  if (l.pair.length) return el("div", {class: "confirm"},
+    el("p", {}, `I think this is ${l.pair.join(" and ")} together.`),
+    el("button", {class: "main", onclick: () => save(l, l.pair)}, "Yes, both", el("kbd", {}, "Y")),
+    el("span", {class: "hint"}, "If not, click everyone you hear:"));
+  if (!known) return el("div", {class: "confirm"}, el("p", {}, "I could not tell who this is. Click everyone you hear."));
   const several = l.note === "More than one person?";
   return el("div", {class: "confirm"},
     el("p", {}, several ? `I heard ${known}, and maybe someone else.` : `I think this is ${known}.`),
     l.sure !== null && el("span", {class: "hint"}, `${l.sure}% sure`),
     el("button", {class: "main", onclick: () => save(l, [known])}, several ? `Yes, only ${known}` : `Yes, it's ${known}`, el("kbd", {}, "Y")),
-    el("span", {class: "hint"}, "If not, pick who it was:"));
+    el("span", {class: "hint"}, "If not, click everyone you hear:"));
 }
 function drawAs(l) {
   const who = l.who[0]; if (!state.people.includes(who)) return null;
@@ -437,15 +449,24 @@ function drawAs(l) {
   }
   return row;
 }
-const focusChip = (id, i) => node(id)?.querySelectorAll(".people button")[i]?.focus();
+/* Each click saves: the first replaces my guess, later ones add or remove a person. */
+function toggle(id, p) {
+  if (saving) { waiting.push([id, p]); return; }  // a quick second click is not lost
+  const l = line(id); if (!l) return;
+  if (p === "Guest") return save(l, []);
+  const has = l.checked ? l.who.filter(x => state.people.includes(x)) : [];
+  const next = has.includes(p) ? has.filter(x => x !== p) : [...has, p];
+  if (next.length) return save(l, next);
+  l.undo ? undo(l) : toast("Someone has to be speaking. Click who it was first.");
+}
 function open(id, sound = true) {
-  const was = openId; openId = id; many = null;
+  const was = openId; openId = id;
   if (was !== null && was !== id) redraw(was);
   redraw(id);
   const n = node(id); n.hidden = false; n.scrollIntoView({block: "nearest"}); n.querySelector(".row").focus({preventScroll: true});
   if (sound) play(script.lines.find(l => l.id === id), false, n);
 }
-function close() { const was = openId; openId = null; many = null; stopSound(); redraw(was); node(was)?.querySelector(".row").focus(); }
+function close() { const was = openId; openId = null; stopSound(); redraw(was); node(was)?.querySelector(".row").focus(); }
 async function change(l, what, body, message) {
   if (saving) return;
   saving = true;
@@ -455,14 +476,13 @@ async function change(l, what, body, message) {
     drafts.delete(l.id);
     if (sid !== current) return;
     script.lines[script.lines.findIndex(x => x.id === l.id)] = fresh;
-    many = null; redraw(l.id); count(); toast(message);
+    redraw(l.id); count(); toast(message);
     if (openId === l.id) node(l.id).querySelector(".row").focus({preventScroll: true});
     clearTimeout(timer); timer = setTimeout(refresh, 800);
-  } catch (e) { toast(e.message); } finally { saving = false; }
+  } catch (e) { toast(e.message); } finally { saving = false; if (waiting.length) toggle(...waiting.shift()); }
 }
 const save = (l, names) => change(l, "answer", {line: l.id, names, text: drafts.get(l.id) ?? ""},
   names.length ? "Saved: " + names.join(", ") : "Saved as a guest");
-const saveMany = l => many.size > 1 ? save(l, state.people.filter(p => many.has(p))) : toast("Pick at least two people.");
 const undo = l => change(l, "undo", {line: l.id}, "Put back as it was");
 const matches = l => (!onlyDoubt || l.uncertain) && (!query || (l.text + " " + l.who.join(" ") + " " + l.role).toLowerCase().includes(query));
 function filter() {
@@ -503,9 +523,10 @@ document.addEventListener("keydown", e => {
   if (openId === null || e.repeat) return;
   const l = script.lines.find(x => x.id === openId), k = e.key.toLowerCase(), n = Number(k);
   if (k === " " && !e.target.closest(".fix")) { e.preventDefault(); audio.paused ? play(l, false, node(l.id)) : stopSound(); }
-  else if (k === "y" && !many && !l.checked && l.who.length === 1 && state.people.includes(l.who[0])) save(l, l.who);
+  else if (k === "y" && !l.checked && l.pair.length) save(l, l.pair);
+  else if (k === "y" && !l.checked && l.who.length === 1 && state.people.includes(l.who[0])) save(l, l.who);
   else if (k === "n") nextDoubt();
-  else if (k === "g" && !many) save(l, []);
+  else if (k === "g") save(l, []);
   else if (n >= 1 && n <= state.people.length) node(l.id).querySelectorAll(".people button")[n - 1].click();
 });
 

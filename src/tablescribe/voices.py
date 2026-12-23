@@ -103,6 +103,7 @@ class VoiceLibrary:
 # guessed without itself, and checked on the one-speaker lines of an answer key.
 SHARPNESS = 24.0
 CROSSTALK_FACTOR = 0.35  # flagged lines named the right single person a third as often
+CLOSE_FACTOR = 0.2       # two voices scoring alike: all 7 such lines heard were both people
 BORROWED = 0.5           # too short to match, named after a nearby line
 MOST = 0.97              # never claim certainty about a line nobody checked
 
@@ -123,7 +124,11 @@ def chances(segments: list[Segment], embs: dict[int, np.ndarray],
             raw = np.array([c @ q if c.shape == q.shape else -1.0 for c in centers])
             e = np.exp(SHARPNESS * (raw - raw.max()))
             p = float(e[people.index(s.person)] / e.sum())
-        out[s.id] = min(p, MOST) * (CROSSTALK_FACTOR if "crosstalk" in s.flags else 1.0)
+        if any(f.startswith("unclear:") for f in s.flags):
+            p *= CLOSE_FACTOR
+        elif "crosstalk" in s.flags:
+            p = min(p, MOST) * CROSSTALK_FACTOR
+        out[s.id] = min(p, MOST)
     return out
 
 

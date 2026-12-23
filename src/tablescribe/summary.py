@@ -20,7 +20,8 @@ from tablescribe.roles import ClaudeRunner
 from tablescribe.voices import VoiceLibrary
 
 MAX_CHECK = 12
-MIN_LIKE = 0.15
+MIN_LIKE = 0.35  # voice score a teaching line needs
+MIN_LEAD = 0.15  # and how far ahead of the second voice
 
 
 def is_uncertain(s: Segment) -> bool:
@@ -32,7 +33,7 @@ def is_uncertain(s: Segment) -> bool:
 def _doubt(s: Segment) -> str:
     if not is_uncertain(s):
         return ""
-    close = next((f[len("unclear:"):].replace("|", " or ") for f in s.flags
+    close = next((f[len("unclear:"):].replace("|", " and maybe ") for f in s.flags
                   if f.startswith("unclear:")), "")
     return " {?" + (close or ("voice unknown" if s.person is None else "maybe several people")) + "}"
 
@@ -129,43 +130,44 @@ def line_at(segments: list[Segment], point: dict) -> Segment | None:
 
 
 def teaching_lines(segments: list[Segment], embs: dict[int, np.ndarray], lib: VoiceLibrary,
-                   members: list[str], blocked: set[int], limit: int = 8) -> list[tuple[Segment, str, str | None]]:
-    """Lines whose answer would teach the voice library the most: clear audio, a close
-    call or an unknown voice, and likely someone it has heard little of. Each comes with
-    that person, and who else it could be."""
+                   members: list[str], blocked: set[int], limit: int = 8) -> list[tuple[Segment, str]]:
+    """Lines whose answer would teach the voice library the most, with the likely person:
+    one voice clearly ahead (two voices scoring alike is usually two people talking, which
+    teaches nothing), someone it has heard little of, and unlike the clips it has."""
     counts = {p: lib.count(p) for p in members}
     most = max(counts.values(), default=0) or 1
-    centers = {}
+    clips, centers = {}, {}
     for p in members:
         if counts[p]:
-            c = lib._load(p).mean(axis=0)
+            rows = lib._load(p)
+            clips[p] = rows / np.maximum(np.linalg.norm(rows, axis=1, keepdims=True), 1e-12)
+            c = rows.mean(axis=0)
             centers[p] = c / (np.linalg.norm(c) or 1.0)
     ranked = []
     for s in segments:
         v = embs.get(s.id)
         if (v is None or s.id in blocked or is_reviewed(s) or "crosstalk" in s.flags
-                or s.end - s.start < 2.0 or len(s.text.split()) < 4 or not np.all(np.isfinite(v)) or not centers):
+                or not 2.0 <= s.end - s.start <= 8.0 or len(s.text.split()) < 4
+                or not np.all(np.isfinite(v))):
             continue
         v = np.asarray(v, dtype=float) / (np.linalg.norm(v) or 1.0)
         near = sorted(((float(c @ v), p) for p, c in centers.items()
                        if c.shape == v.shape), reverse=True)[:2]
-        if not near or near[0][0] < MIN_LIKE:
-            continue  # like nobody at the table: noise, or a guest
-        gap = near[0][0] - near[1][0] if len(near) > 1 else 1.0
-        if gap >= 0.10 and s.person is not None:
-            continue  # already sure
-        who = min((p for _, p in near), key=lambda p: counts[p]) if gap < 0.10 else near[0][1]
-        other = next((p for _, p in near if p != who), None) if gap < 0.10 else None
-        need = 1.0 - counts[who] / most
-        ranked.append((need + (0.2 if is_story(s) else 0) - 2 * max(0.0, min(gap, 0.2)), who, other, s, v))
+        if not near or near[0][0] < MIN_LIKE or (
+                len(near) > 1 and near[0][0] - near[1][0] < MIN_LEAD):
+            continue
+        who = near[0][1]
+        new = 1.0 - max(0.0, float((clips[who] @ v).max()))
+        ranked.append((1.0 - counts[who] / most + 0.5 * new + (0.1 if is_story(s) else 0.0)
+                       - (0.4 if "? " in s.text else 0.0), who, s, v))  # question, then reply?
     ranked.sort(key=lambda r: -r[0])
     out, kept, per = [], [], dict.fromkeys(members, 0)
-    for _, who, other, s, v in ranked:
+    for _, who, s, v in ranked:
         if len(out) == limit:
             break
         if per[who] >= 3 or any(float(v @ k) > 0.8 for k in kept):
             continue  # vary the voices, and do not ask for the same sound twice
         per[who] += 1
         kept.append(v)
-        out.append((s, who, other))
+        out.append((s, who))
     return out

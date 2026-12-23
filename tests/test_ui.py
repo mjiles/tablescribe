@@ -82,7 +82,7 @@ def test_transcript_lines_say_who_and_what_is_uncertain(app):
     assert (a["who"], a["role"], a["uncertain"]) == (["Dana"], "narration", False)
     assert (b["who"], b["note"], b["uncertain"]) == ([], "Not sure who", True)
     assert (c["role"], c["note"]) == ("Thistle", "More than one person?")
-    assert d["note"] == "Sam or Robin?"
+    assert d["note"] == "Sam and Robin together?"
 
 
 def test_unknown_role_alone_is_not_uncertain():
@@ -368,29 +368,39 @@ def test_summary_prompt_leaves_out_table_talk_and_marks_doubt():
     from tablescribe.summary import build_prompt
     p = build_prompt([seg(0, 1.0, role="ooc"), seg(1, 4.0, None),
                       seg(2, 8.0, "Sam", flags=["unclear:Sam|Robin"])], CFG)
-    assert "words 0" not in p and "{?voice unknown}" in p and "{?Sam or Robin}" in p
+    assert "words 0" not in p and "{?voice unknown}" in p and "{?Sam and maybe Robin}" in p
 
 
-def test_teaching_lines_prefer_the_least_known_voice_and_skip_the_answer_key(app):
+def test_teaching_lines_want_one_clear_little_known_voice(app):
     from tablescribe.summary import teaching_lines
     e = np.eye(8)
     for _ in range(9):
         app.lib.add("Dana", e[0])
     app.lib.add("Robin", e[1])
     app.lib.add("Sam", e[2])
-    segs = [seg(0, 1.0, None), seg(1, 5.0, None), seg(2, 9.0, None), seg(3, 13.0, "Dana")]
+    segs = [seg(i, i * 4.0, None) for i in range(4)]
     for s in segs:
         s.text = "enough words to hear"
-    embs = {0: e[0], 1: e[1], 2: e[2], 3: e[0]}
-    assert [w for _, w, _ in teaching_lines(segs, embs, app.lib, app.members, set())][-1] == "Dana"
-    assert {s.id for s, *_ in teaching_lines(segs, embs, app.lib, app.members, {1})} == {0, 2}
+    blend = e[1] + e[2]  # two voices alike: most likely both, so not worth asking
+    embs = {0: e[0], 1: e[1] + 0.1 * e[5], 2: blend, 3: e[2] + 0.1 * e[6]}
+    got = teaching_lines(segs, embs, app.lib, app.members, set())
+    assert {s.id for s, _ in got} == {0, 1, 3} and got[-1][1] == "Dana"
+    assert {s.id for s, _ in teaching_lines(segs, embs, app.lib, app.members, {1})} == {0, 3}
+
+
+def test_close_scores_are_offered_as_two_people(app):
+    line = app.transcript("s04")["lines"][3]
+    assert line["pair"] == ["Sam", "Robin"]
+    line = app.answer("s04", {"line": 3, "names": line["pair"]})
+    assert line["who"] == ["Sam", "Robin"] and line["pair"] == []
 
 
 def test_recheck_uses_new_voices_and_keeps_answers_and_roles(app):
     app.answer("s04", {"line": 2, "names": ["Sam"]})
     app.lib.add("Dana", np.eye(8)[0])
     app.lib.add("Robin", np.eye(8)[1])
-    assert app.recheck("s04", {})["changed"] >= 1
+    got = app.recheck("s04", {})
+    assert 1 in got["changed"] and (got["alone"], got["together"]) == (1, 0)
     a, b, c, _ = load_segments(app.session("s04").labeled_json)
     assert (a.person, a.role) == ("Dana", "narration")
     assert (b.person, b.role) == ("Robin", None)

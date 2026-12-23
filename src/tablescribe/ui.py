@@ -73,8 +73,14 @@ def _note(s: Segment) -> str:
         return "Not sure who"
     for f in s.flags:
         if f.startswith("unclear:"):
-            return " or ".join(f[len("unclear:"):].split("|")) + "?"
+            return " and ".join(f[len("unclear:"):].split("|")) + " together?"
     return "More than one person?" if "crosstalk" in s.flags else ""
+
+
+def _pair(s: Segment) -> list[str]:
+    """Two voices scoring alike: in practice both people are talking."""
+    pair = next((f[len("unclear:"):].split("|") for f in s.flags if f.startswith("unclear:")), [])
+    return [] if is_reviewed(s) else pair
 
 
 def _role(s: Segment) -> str:
@@ -238,7 +244,7 @@ class App:
             sure = chances([s], o.embs, self.lib)
         return {"sure": None if is_reviewed(s) or s.id not in sure else round(sure[s.id] * 100),
                 "id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
-                "role": _role(s), "as": s.role or "", "note": _note(s), "uncertain": is_uncertain(s),
+                "role": _role(s), "as": s.role or "", "note": _note(s), "pair": _pair(s), "uncertain": is_uncertain(s),
                 "checked": is_reviewed(s), "undo": s.id in o.book.answers}
 
     def transcript(self, sid: str) -> dict:
@@ -314,10 +320,10 @@ class App:
         if o.embs:
             skip = answer_key_ids(sess.root, segs) | {e["line"] for e in out["story"]}
             counts = {p: self.lib.count(p) for p in self.members}
-            for s, who, other in teaching_lines(segs, o.embs, self.lib, self.members, skip):
+            for s, who in teaching_lines(segs, o.embs, self.lib, self.members, skip):
                 out["teach"].append(at({"start": s.start, "end": s.end},
-                                       why=(f"{who} or {other}? " if other else f"Is this {who}? ")
-                                       + f"I know {who} from {counts[who]} "
+                                       why=f"Is this {who}? "
+                                         f"I know {who} from {counts[who]} "
                                          f"{'clip' if counts[who] == 1 else 'clips'}."))
         return out
 
@@ -440,7 +446,7 @@ class App:
             raise Problem("This transcript is older than its voice matching. Update it first.")
         apply_matches(matched, embs, self.lib, cfg.threshold, cfg.margin)
         shutil.copy2(sess.labeled_json, sess.root / "labeled.before-recheck.json")
-        changed = 0
+        changed = []
         for new in matched:
             s = o.by_id[new.id]
             if is_reviewed(s):
@@ -448,14 +454,16 @@ class App:
             keep = [f for f in s.flags if f == "unclear-role" and new.person == s.person]
             flags = [*new.flags, *(f for f in keep if f not in new.flags)]
             if new.person != s.person:
-                changed += 1
+                changed.append(s.id)
                 s.role = None
                 o.book.answers.pop(s.id, None)  # a role set by hand was for the old speaker
             s.person, s.person_score, s.flags = new.person, new.person_score, flags
         save_json(sess.matched, matched)
         o.book.save()  # after matched.json, so the transcript counts as up to date
         o.version = sess.labeled_json.stat().st_mtime_ns
-        return {"changed": changed}
+        alone = sum(s.confirmed for s in o.book.segments)
+        return {"changed": changed, "alone": alone,
+                "together": sum(is_reviewed(s) for s in o.book.segments) - alone}
 
     # ---- character voices ----
 
