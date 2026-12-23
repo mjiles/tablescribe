@@ -10,6 +10,7 @@ _STAGE_FILES = {
     "diarization": "diarization.json",
     "segments": "segments.json",
     "embeddings": "embeddings.npz",
+    "split": "split.json",  # lines cut at speaker changes; written last
     "matched": "matched.json",
     "labeled": "labeled.json",
 }
@@ -27,6 +28,10 @@ class Session:
     chunks = property(lambda s: s._p("chunks"))
     diar_chunks = property(lambda s: s._p("diarization_chunks"))
     embed_parts = property(lambda s: s._p("embedding_parts"))
+    split_parts = property(lambda s: s._p("split_parts"))
+    split_marker = property(lambda s: s._p("split.json"))
+    whole_segments = property(lambda s: s._p("segments.whole.json"))
+    whole_embeddings = property(lambda s: s._p("embeddings.whole.npz"))
     words = property(lambda s: s._p("words.json"))
     diarization = property(lambda s: s._p("diarization.json"))
     embeddings = property(lambda s: s._p("embeddings.npz"))

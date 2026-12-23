@@ -93,6 +93,7 @@ tablescribe name s04                            # name unknown voices by ear
 tablescribe name s04 --clips 10                 # spot check: offer 10 clips even if every voice has enough
 tablescribe finish s04                          # add roles, write labeled.md and labeled.json (--anyway continues even if voices are missing)
 tablescribe review s04                          # listen to flagged moments and correct them
+tablescribe split s04                           # cut lines where the speaker changes, in a session processed before this existed (--undo puts them back)
 tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)
 tablescribe gold s04 --from 12:00 --to 18:00   # label a stretch by ear, blind, as an answer key
 tablescribe eval s04 --gold data/sessions/s04/gold.json  # score against it

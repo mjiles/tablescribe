@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import math
 import os
+from itertools import groupby
 from pathlib import Path
 from typing import Protocol
 
@@ -123,7 +124,7 @@ class PyannoteDiarizer:
 class PyannoteEmbedder:
     """Per-span speaker embeddings from the community-1 pipeline's embedding model."""
 
-    def __init__(self, token: str, batch_size: int = 8):
+    def __init__(self, token: str, batch_size: int = 64):
         self.token = token
         self.batch_size = batch_size
         self._model = None
@@ -139,8 +140,8 @@ class PyannoteEmbedder:
             return np.zeros((0, 0), dtype="float32")
         model = self._load()
         rows: list[np.ndarray] = []
-        # Spans differ in length, so each goes through the model on its own;
-        # batch_size only bounds how many clips are held in memory at once.
+        # Neighbouring clips of the same length go through the model together, which
+        # is faster for equal windows and gives the same numbers.
         for i in range(0, len(spans), self.batch_size):
             clips = []
             for s, e in spans[i:i + self.batch_size]:
@@ -149,9 +150,9 @@ class PyannoteEmbedder:
                     samples = samples.mean(axis=1)
                 clips.append(samples)
             with torch.inference_mode():
-                for c in clips:
-                    out = model(torch.from_numpy(c)[None, None, :])
-                    rows.append(np.asarray(out).reshape(-1))
+                for _, same in groupby(clips, key=len):
+                    out = model(torch.from_numpy(np.stack(list(same)))[:, None, :])
+                    rows.extend(np.asarray(out))
         return np.stack(rows)
 
     def embed_samples(self, samples: np.ndarray, sr: int) -> np.ndarray:

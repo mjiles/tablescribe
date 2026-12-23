@@ -51,6 +51,8 @@ def progress(sess: Session) -> tuple[str, float]:
         parts = max(1.0, duration / 4 / EMBED_BATCH)
         return "Learning how each line sounds", \
             0.93 + 0.05 * min(1.0, _files(sess.embed_parts, "[0-9]*.npz") / parts)
+    if _files(sess.split_parts, "*.npz") and not sess.done("split"):
+        return "Finding where the speaker changes", 0.98
     if not sess.done("matched"):
         return "Matching voices to names", 0.98
     return "Working out roles", 0.99

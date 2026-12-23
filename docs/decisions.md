@@ -46,6 +46,8 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **Chunked, resumable speaker separation.** Separation runs on 15-minute chunks with 5 seconds of overlap, and each finished chunk is saved, so an interrupted overnight run loses at most one chunk and memory stays bounded by the chunk. The model's cluster labels are prefixed with the chunk number because they mean nothing across chunks; identities come from voiceprints, and clusters only mark crosstalk and let a very short line borrow a nearby voice. Segments are capped at 10 seconds so one merged cluster cannot make a long line that blends several people.
 
+**Cut a line where the voice changes.** The separation model sometimes gives two people one label, so one line held both. `split` slides a 1.6-second window along each line, compares each window with the named voices, and cuts between words where the best match changes. A change has to earn back a fixed cost, so one odd window does not cut a line. On lines labeled by ear from one session: 1 of 45 one-person lines was wrongly cut, 13 of 20 lines with several people were cut, and in 12 of those 13 the people named were all really there. On 60 pairs of clips joined on purpose, 78% were cut within one word of the join with both people right. The settings were chosen on the same lines, though neighboring settings scored the same. Lines the user has checked and answer key lines are never cut, the uncut lines are kept (`split --undo`), and people talking at the same moment still cannot be separated.
+
 **No telemetry.** pyannote 4.x sends usage metrics to its own server by default. tablescribe turns that off (`PYANNOTE_METRICS_ENABLED=false`, plus `HF_HUB_DISABLE_TELEMETRY=1`) before the models load.
 
 **Glossary prompt.** whisper keeps only the last ~223 tokens of its prompt, so the glossary prompt starts with the player characters' names and stops at 150 words. The role pass may swap a word for a glossary name only when the two are spelled alike.
@@ -56,4 +58,4 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 ## Known limit
 
-The speaker-separation model itself is not retrained. tablescribe works around its mistakes (per-segment matching, review by ear) but does not fix them. Overlapping speech in particular is under-detected, which is why flagged moments are checked by ear.
+The speaker-separation model itself is not retrained. tablescribe works around its mistakes (per-segment matching, cutting lines where the voice changes, review by ear) but does not fix them. Overlapping speech in particular is under-detected, which is why flagged moments are checked by ear.

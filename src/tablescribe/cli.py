@@ -186,14 +186,15 @@ def session_id_for(filename: str) -> str:
 # ---- commands --------------------------------------------------------------
 
 _STAGE_FILES = ["audio.wav", "audio.tmp.wav", "words.json", "diarization.json",
-                "segments.json", "embeddings.npz", "matched.json"]
+                "segments.json", "embeddings.npz", "matched.json", "split.json",
+                "segments.whole.json", "embeddings.whole.npz"]
 
 
 def _reset(sess: Session) -> None:
     """--force: redo the heavy stages. Review answers (labeled.json, review.json) stay."""
     for name in _STAGE_FILES:
         (sess.root / name).unlink(missing_ok=True)
-    for folder in (sess.chunks, sess.diar_chunks, sess.embed_parts):
+    for folder in (sess.chunks, sess.diar_chunks, sess.embed_parts, sess.split_parts):
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -302,6 +303,33 @@ def review(session: str, pad: float = typer.Option(3.0, "--pad", help="Seconds e
     result = run_review(sess, load_segments(src), ctx.lib, io, player, embed,
                         pad_s=pad, cfg=ctx.cfg)
     typer.echo(f"Review: {result.done} done, {result.remaining} remaining.")
+
+
+@app.command()
+@_guard
+def split(session: str, undo: bool = typer.Option(False, "--undo", help="Put the lines back."),
+          data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Cut lines where the speaker changes, in a session processed before this existed.
+    Run `finish` afterwards to rewrite the transcript."""
+    from tablescribe.pipeline import match_session
+    from tablescribe.split import split_session, undo_split
+
+    ctx = _ctx(data, table)
+    sess = _existing(ctx, session)
+    if undo:
+        if not undo_split(sess):
+            raise CliError(f"Session '{session}' has not been split.")
+        typer.echo("The lines are back as they were.")
+    elif sess.done("split"):
+        typer.echo("This session is already split.")
+        return
+    else:
+        _, _, e, *_ = build_deps(ctx.cfg)
+        before = len(load_segments(sess.segments))
+        n = split_session(sess, ctx.lib, e, Settings().min_clips)
+        typer.echo(f"Cut {n} of {before} lines.")
+    match_session(sess, ctx.cfg, ctx.lib, Settings())
+    typer.echo(f"Next: tablescribe finish {session}")
 
 
 @app.command()

@@ -22,6 +22,7 @@ from tablescribe import roles
 from tablescribe.roles import UNCLEAR, ClaudeRunner, assign_roles
 from tablescribe.transcribe import (FasterWhisperTranscriber, Transcriber,
                                     glossary_prompt, transcribe)
+from tablescribe.split import split_session
 from tablescribe.voices import VoiceLibrary, apply_matches
 
 ROLE_BATCH = 150  # lines per Claude call; progress is saved after each
@@ -91,13 +92,19 @@ def run_session(m4a: Path, session: Session, cfg: TableConfig, lib: VoiceLibrary
     if not session.done("segments"):
         save_json(session.segments,
                   assemble(load_words(session.words), load_turns(session.diarization)))
-    segments = load_segments(session.segments)
     if not session.done("embeddings"):
+        segments = load_segments(session.segments)
         embs = embed_segments(session.audio, segments, e, parts_dir=session.embed_parts)
         tmp = session.embeddings.with_name("embeddings.tmp.npz")
         np.savez(tmp, **{str(k): v for k, v in embs.items()})
         tmp.replace(session.embeddings)
-    seg_embs = load_embeddings(session)
+    split_session(session, lib, e, settings.min_clips)
+    return match_session(session, cfg, lib, settings)
+
+
+def match_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
+                  settings: Settings) -> RunResult:
+    segments, seg_embs = load_segments(session.segments), load_embeddings(session)
     # Matching is an output, not a skip gate: the library changes between runs
     # (voices get named), so always re-match from segments + saved embeddings.
     apply_matches(segments, seg_embs, lib, settings.threshold, settings.margin)
