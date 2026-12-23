@@ -58,7 +58,7 @@ class NamingRound:
         self.embs, self.lib, self.members = seg_embs, lib, table_members(cfg)
         self.target, self.max_clips, self.min_clips = target_per_person, max_clips, min_clips
         candidates = [s for s in segments if s.end - s.start >= MIN_CLIP_S
-                      and s.id in seg_embs and "crosstalk" not in s.flags
+                      and s.id in seg_embs and not {"crosstalk", "several"} & set(s.flags)
                       and s.id not in (exclude or ())
                       and np.all(np.isfinite(seg_embs[s.id]))]
         self._preferred = [s for s in candidates if _is_preferred(s)]

@@ -497,3 +497,13 @@ def test_bad_answers_to_the_check_are_refused(app, body):
     line = app.key_start("s08", {})["line"]["id"]
     with pytest.raises(Problem):
         app.key_answer("s08", {"line": line, **body})
+
+
+def test_a_shared_line_asks_who_and_offers_no_single_name(app):
+    s = app.session("s04")
+    segs = load_segments(s.labeled_json)
+    segs[0].flags = ["several"]
+    save_json(s.labeled_json, segs)
+    got = app.transcript("s04")["lines"][0]
+    assert got["note"] == "Several people" and got["uncertain"] and got["pair"] == []
+    assert app.answer("s04", {"line": 0, "names": ["Dana", "Robin"]})["note"] == ""

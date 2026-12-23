@@ -8,7 +8,8 @@ gold line is "?" (the labeler could not tell either).
 Lines answered in review are human answers, never "unclear": a crosstalk-confirmed
 line is correct when the gold person is "crosstalk" or one of the people named in
 the answer, otherwise wrong; a guest-confirmed line is correct when the gold
-person is "guest", otherwise wrong.
+person is "guest", otherwise wrong. A line called "several" by the software is correct
+when the gold person is "crosstalk", otherwise wrong.
 """
 from __future__ import annotations
 
@@ -108,6 +109,11 @@ def score(pred: list[Segment], gold: list[GoldLine],
         agrees = _human_answer(s)
         if agrees is not None:
             if best.person.casefold() in agrees:
+                correct += 1
+            else:
+                wrong += 1
+        elif "several" in s.flags:
+            if best.person == "crosstalk":
                 correct += 1
             else:
                 wrong += 1

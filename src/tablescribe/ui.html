@@ -395,7 +395,7 @@ function drawFix(l) {
   const text = el("textarea", {rows: 2, "aria-label": "Words on this line", spellcheck: "true",
     oninput: e => drafts.set(l.id, e.target.value),
     onkeydown: e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault();
-      if (l.pair.length) save(l, l.pair); else if (l.who.length) save(l, l.who[0] === "Guest" ? [] : l.who); else toast("Pick who spoke, and the words are saved too."); } }});
+      if (l.pair.length) save(l, l.pair); else if (l.who.length && (l.checked || l.note !== "Several people")) save(l, l.who[0] === "Guest" ? [] : l.who); else toast("Pick who spoke, and the words are saved too."); } }});
   text.value = drafts.get(l.id) ?? l.text;
   const chips = [...state.people, "Guest"].map((p, i) => el("button", {
     style: `--c:${color(p)}`, "aria-pressed": String(l.checked && l.who.includes(p)), onclick: () => toggle(l.id, p)},
@@ -421,6 +421,10 @@ function drawConfirm(l) {
     el("p", {}, `I think this is ${l.pair.join(" and ")} together.`),
     el("button", {class: "main", onclick: () => save(l, l.pair)}, "Yes, both", el("kbd", {}, "Y")),
     el("span", {class: "hint"}, "If not, click everyone you hear:"));
+  if (l.note === "Several people") return el("div", {class: "confirm"},
+    el("p", {}, known ? `I hear several people. ${known} is the clearest.` : "I hear several people."),
+    l.sure !== null && el("span", {class: "hint"}, `${l.sure}% sure`),
+    el("span", {class: "hint"}, "Click everyone you hear:"));
   if (!known) return el("div", {class: "confirm"}, el("p", {}, "I could not tell who this is. Click everyone you hear."));
   const several = l.note === "More than one person?";
   return el("div", {class: "confirm"},
@@ -524,7 +528,7 @@ document.addEventListener("keydown", e => {
   const l = script.lines.find(x => x.id === openId), k = e.key.toLowerCase(), n = Number(k);
   if (k === " " && !e.target.closest(".fix")) { e.preventDefault(); audio.paused ? play(l, false, node(l.id)) : stopSound(); }
   else if (k === "y" && !l.checked && l.pair.length) save(l, l.pair);
-  else if (k === "y" && !l.checked && l.who.length === 1 && state.people.includes(l.who[0])) save(l, l.who);
+  else if (k === "y" && !l.checked && l.note !== "Several people" && l.who.length === 1 && state.people.includes(l.who[0])) save(l, l.who);
   else if (k === "n") nextDoubt();
   else if (k === "g") save(l, []);
   else if (n >= 1 && n <= state.people.length) node(l.id).querySelectorAll(".people button")[n - 1].click();

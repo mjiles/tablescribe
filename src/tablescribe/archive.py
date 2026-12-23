@@ -30,6 +30,8 @@ class Session:
     embed_parts = property(lambda s: s._p("embedding_parts"))
     split_parts = property(lambda s: s._p("split_parts"))
     split_marker = property(lambda s: s._p("split.json"))
+    short = property(lambda s: s._p("short.npz"))  # voiceprints of lines under a second
+    several = property(lambda s: s._p("several.json"))
     whole_segments = property(lambda s: s._p("segments.whole.json"))
     whole_embeddings = property(lambda s: s._p("embeddings.whole.npz"))
     words = property(lambda s: s._p("words.json"))

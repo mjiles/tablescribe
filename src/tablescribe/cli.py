@@ -20,7 +20,7 @@ from tablescribe.glossary import import_vault_names
 from tablescribe.models import load_segments, save_json
 from tablescribe.naming import name_voices
 from tablescribe.pipeline import (Settings, default_models, finish_session,
-                                  load_embeddings, readiness, run_session)
+                                  load_embeddings, readiness, rematch, run_session)
 from tablescribe.review import review as run_review
 from tablescribe.roles import ClaudeCodeRunner, claude_available
 from tablescribe.voices import VoiceLibrary
@@ -187,7 +187,7 @@ def session_id_for(filename: str) -> str:
 
 _STAGE_FILES = ["audio.wav", "audio.tmp.wav", "words.json", "diarization.json",
                 "segments.json", "embeddings.npz", "matched.json", "split.json",
-                "segments.whole.json", "embeddings.whole.npz"]
+                "segments.whole.json", "embeddings.whole.npz", "short.npz", "several.json"]
 
 
 def _reset(sess: Session) -> None:
@@ -255,6 +255,7 @@ def name(session: str,
         typer.echo(f"Skipping {len(exclude)} line(s) in this session's answer key (gold.json).")
     n = name_voices(segments, load_embeddings(sess), sess.audio, ctx.lib, ctx.cfg, io, player,
                     exclude=exclude, min_clips=clips, max_clips=max(40, clips))
+    rematch(sess, segments, ctx.lib, Settings())
     save_json(sess.matched, segments)
     res = readiness(segments, ctx.cfg, ctx.lib, Settings())
     typer.echo(f"Named {n} clip(s).")
@@ -311,7 +312,7 @@ def split(session: str, undo: bool = typer.Option(False, "--undo", help="Put the
           data: Path = DataOpt, table: Path = TableOpt) -> None:
     """Cut lines where the speaker changes, in a session processed before this existed.
     Run `finish` afterwards to rewrite the transcript."""
-    from tablescribe.pipeline import match_session
+    from tablescribe.pipeline import embed_short, match_session
     from tablescribe.split import split_session, undo_split
 
     ctx = _ctx(data, table)
@@ -321,13 +322,15 @@ def split(session: str, undo: bool = typer.Option(False, "--undo", help="Put the
             raise CliError(f"Session '{session}' has not been split.")
         typer.echo("The lines are back as they were.")
     elif sess.done("split"):
+        _, _, e, *_ = build_deps(ctx.cfg)
         typer.echo("This session is already split.")
-        return
     else:
         _, _, e, *_ = build_deps(ctx.cfg)
         before = len(load_segments(sess.segments))
         n = split_session(sess, ctx.lib, e, Settings().min_clips)
         typer.echo(f"Cut {n} of {before} lines.")
+    if not undo:
+        embed_short(sess, e)
     match_session(sess, ctx.cfg, ctx.lib, Settings())
     typer.echo(f"Next: tablescribe finish {session}")
 

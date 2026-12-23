@@ -28,6 +28,8 @@ def _speaker(s: Segment) -> str:
 
 
 def _flag_text(flag: str) -> str | None:
+    if flag == "several":
+        return "[several people]"
     if flag == "crosstalk":
         return "[crosstalk]"
     if flag.startswith("crosstalk-confirmed:"):  # review answer: everyone who spoke

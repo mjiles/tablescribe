@@ -75,12 +75,19 @@ class VoiceLibrary:
     def count(self, person: str) -> int:
         return len(self._load(person)) if self._path(person).exists() else 0
 
-    def scores(self, emb: np.ndarray) -> list[tuple[str, float]]:
+    def centers(self) -> dict[str, np.ndarray]:
+        """Each person's normalised mean clip."""
+        return {p: _unit(self._load(p).mean(axis=0)) for p in self.people()}
+
+    def scores(self, emb: np.ndarray,
+               centers: dict[str, np.ndarray] | None = None) -> list[tuple[str, float]]:
         """Cosine score against each person's normalised mean, best first.
 
-        Non-finite scores (a NaN voiceprint) are dropped: that voice is unknown."""
+        Non-finite scores (a NaN voiceprint) are dropped: that voice is unknown.
+        Pass `centers` when scoring many lines, so the files are read once."""
         q = _unit(emb)
-        out = [(p, float(_unit(self._load(p).mean(axis=0)) @ q)) for p in self.people()]
+        out = [(p, float(c @ q)) for p, c in
+               (self.centers() if centers is None else centers).items()]
         return sorted(((p, s) for p, s in out if np.isfinite(s)), key=lambda t: -t[1])
 
     def match(
@@ -110,13 +117,17 @@ MOST = 0.97              # never claim certainty about a line nobody checked
 
 
 def chances(segments: list[Segment], embs: dict[int, np.ndarray],
-            lib: VoiceLibrary) -> dict[int, float]:
-    """Line id -> chance (0..1) that the person shown is right. Lines with nobody
-    shown are left out."""
+            lib: VoiceLibrary, several: dict[int, float] | None = None) -> dict[int, float]:
+    """Line id -> chance (0..1) that what is shown is right: the person, or "several
+    people". Lines with neither are left out. `several`: chance that a line is shared."""
     people = lib.people()
     centers = [_unit(lib._load(p).mean(axis=0)) for p in people]
     out = {}
     for s in segments:
+        shared = (several or {}).get(s.id)
+        if "several" in s.flags:
+            out[s.id] = min(shared if shared is not None else SOLO, MOST)
+            continue
         if s.person is None:
             continue
         v, p = embs.get(s.id), BORROWED
@@ -127,6 +138,8 @@ def chances(segments: list[Segment], embs: dict[int, np.ndarray],
             p = float(e[people.index(s.person)] / e.sum())
         if any(f.startswith("unclear:") for f in s.flags):
             p *= CLOSE_FACTOR
+        elif shared is not None:
+            p = min(p, MOST) * (1 - shared)
         elif "crosstalk" in s.flags:
             p = min(p, MOST) * CROSSTALK_FACTOR
         else:
@@ -145,8 +158,14 @@ def apply_matches(
     lib: VoiceLibrary,
     threshold: float = 0.30,
     margin: float = 0.05,
+    short_embs: dict[int, np.ndarray] | None = None,
 ) -> list[Segment]:
-    """Label each segment from its own voiceprint, ignoring cluster identity."""
+    """Label each segment from its own voiceprint, ignoring cluster identity.
+
+    `short_embs` holds voiceprints of lines under a second. Those are named only when
+    one voice is clearly ahead; otherwise nobody is, rather than the nearest speaker,
+    who was usually wrong."""
+    centers = lib.centers()
     confident: list[Segment] = []
     short: list[Segment] = []
     for s in segments:
@@ -155,10 +174,18 @@ def apply_matches(
         s.flags = [f for f in s.flags if f not in ("unknown-voice", "inferred-short")
                    and not f.startswith("unclear:")]
         emb = seg_embs.get(s.id)
+        if emb is None and short_embs and s.id in short_embs:
+            ranked = lib.scores(short_embs[s.id], centers)
+            clear = ranked and ranked[0][1] >= threshold and (
+                len(ranked) < 2 or ranked[0][1] - ranked[1][1] >= margin)
+            s.person, s.person_score = ranked[0] if clear else (None, None)
+            if not clear:
+                s.flags.append("unknown-voice")
+            continue
         if emb is None:
             short.append(s)
             continue
-        ranked = lib.scores(emb)
+        ranked = lib.scores(emb, centers)
         if not ranked or ranked[0][1] < threshold:
             s.person, s.person_score = None, ranked[0][1] if ranked else None
             s.flags.append("unknown-voice")

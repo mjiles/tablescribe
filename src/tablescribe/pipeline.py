@@ -22,6 +22,7 @@ from tablescribe import roles
 from tablescribe.roles import UNCLEAR, ClaudeRunner, assign_roles
 from tablescribe.transcribe import (FasterWhisperTranscriber, Transcriber,
                                     glossary_prompt, transcribe)
+from tablescribe.several import apply_several, find_several, load_chances
 from tablescribe.split import split_session
 from tablescribe.voices import VoiceLibrary, apply_matches
 
@@ -56,6 +57,39 @@ def default_models(cfg: TableConfig, token: str) -> tuple[Transcriber, Diarizer,
 def load_embeddings(session: Session) -> dict[int, np.ndarray]:
     with np.load(session.embeddings) as z:
         return {int(k): z[k] for k in z.files}
+
+
+def load_short(session: Session) -> dict[int, np.ndarray]:
+    if not session.short.exists():
+        return {}
+    with np.load(session.short) as z:
+        return {int(k): z[k] for k in z.files}
+
+
+SHORT_PAD_S = 0.2  # sound kept on each side of a line under a second
+
+
+def embed_short(session: Session, e: Embedder) -> None:
+    """Voiceprints for the lines too short to have one, from a slightly wider clip. Kept
+    apart from embeddings.npz: they help name a line but must never teach a voice."""
+    if session.short.exists():
+        return
+    have = load_embeddings(session)
+    lines = [s for s in load_segments(session.segments) if s.id not in have]
+    rows = e.embed(session.audio, [(max(0.0, s.start - SHORT_PAD_S), s.end + SHORT_PAD_S)
+                                   for s in lines]) if lines else []
+    out = {str(s.id): np.asarray(r) for s, r in zip(lines, rows) if np.all(np.isfinite(r))}
+    tmp = session.short.with_name("short.tmp.npz")
+    np.savez(tmp, **out)
+    tmp.replace(session.short)
+
+
+def rematch(session: Session, segments: list[Segment], lib: VoiceLibrary,
+            settings: Settings) -> None:
+    """Name every line again from what is saved: voiceprints, short clips, shared lines."""
+    apply_matches(segments, load_embeddings(session), lib, settings.threshold,
+                  settings.margin, load_short(session))
+    apply_several(segments, load_chances(session, segments))
 
 
 def _convert(m4a: Path, session: Session) -> None:
@@ -99,15 +133,16 @@ def run_session(m4a: Path, session: Session, cfg: TableConfig, lib: VoiceLibrary
         np.savez(tmp, **{str(k): v for k, v in embs.items()})
         tmp.replace(session.embeddings)
     split_session(session, lib, e, settings.min_clips)
+    embed_short(session, e)
     return match_session(session, cfg, lib, settings)
 
 
 def match_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
                   settings: Settings) -> RunResult:
-    segments, seg_embs = load_segments(session.segments), load_embeddings(session)
+    segments = load_segments(session.segments)
     # Matching is an output, not a skip gate: the library changes between runs
     # (voices get named), so always re-match from segments + saved embeddings.
-    apply_matches(segments, seg_embs, lib, settings.threshold, settings.margin)
+    rematch(session, segments, lib, settings)
     save_json(session.matched, segments)
 
     return readiness(segments, cfg, lib, settings)
@@ -217,6 +252,9 @@ def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
     role when it has none.
     """
     segments = load_segments(session.matched)
+    if runner is not None:
+        apply_several(segments, find_several(session, segments, cfg, runner))
+        save_json(session.matched, segments)
     _resume(segments, session)
     # Every line without a role, including reviewed lines whose speaker was
     # corrected (review clears the old speaker's role).

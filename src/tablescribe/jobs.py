@@ -55,6 +55,8 @@ def progress(sess: Session) -> tuple[str, float]:
         return "Finding where the speaker changes", 0.98
     if not sess.done("matched"):
         return "Matching voices to names", 0.98
+    if not sess.several.exists():
+        return "Looking for lines two people share", 0.98
     return "Working out roles", 0.99
 
 

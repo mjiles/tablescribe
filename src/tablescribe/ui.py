@@ -32,11 +32,12 @@ from tablescribe.jobs import Jobs, progress
 from tablescribe.models import Segment, load_segments, save_json
 from tablescribe.naming import NamingRound, table_members
 from tablescribe.output import to_markdown
-from tablescribe.pipeline import Settings, load_embeddings, readiness
+from tablescribe.pipeline import Settings, load_embeddings, load_short, readiness, rematch
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
 from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
-from tablescribe.voices import VoiceLibrary, apply_matches, chances
+from tablescribe.several import load_chances
+from tablescribe.voices import VoiceLibrary, chances
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
@@ -69,11 +70,13 @@ def _sort_key(sid: str):
 def _note(s: Segment) -> str:
     if is_reviewed(s):
         return ""
-    if s.person is None:
+    if s.person is None and "several" not in s.flags:
         return "Not sure who"
     for f in s.flags:
         if f.startswith("unclear:"):
             return " and ".join(f[len("unclear:"):].split("|")) + " together?"
+    if "several" in s.flags:
+        return "Several people"
     return "More than one person?" if "crosstalk" in s.flags else ""
 
 
@@ -106,6 +109,7 @@ class _Open:
     by_id: dict[int, Segment]
     version: int
     embs: dict[int, np.ndarray]  # voiceprints of lines that still match them
+    shared: dict[int, float]  # chance that a line holds several people
 
 
 @dataclass
@@ -204,7 +208,7 @@ class App:
         saved = ({s.id: s for s in load_segments(sess.segments)}
                  if sess.done("segments") and sess.done("embeddings") else {})
         # ids only match while the lines are the same
-        embs = {i: v for i, v in (load_embeddings(sess) if saved else {}).items()
+        embs = {i: v for i, v in ({**load_short(sess), **load_embeddings(sess)} if saved else {}).items()
                 if any_line.get(i) is not None and i in saved
                 and (saved[i].start, saved[i].end) == (any_line[i].start, any_line[i].end)}
         blocked = answer_key_ids(sess.root, segments)
@@ -235,13 +239,14 @@ class App:
                 return vec
 
             have = _Open(Reviewer(sess, segments, self.lib, teach, stored),
-                         {s.id: s for s in segments}, version, embs)
+                         {s.id: s for s in segments}, version, embs,
+                         load_chances(sess, segments))
             self._open[sid] = have
         return have
 
     def _line(self, o: _Open, s: Segment, sure: dict[int, float] | None = None) -> dict:
         if sure is None:
-            sure = chances([s], o.embs, self.lib)
+            sure = chances([s], o.embs, self.lib, o.shared)
         return {"sure": None if is_reviewed(s) or s.id not in sure else round(sure[s.id] * 100),
                 "id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
                 "role": _role(s), "as": s.role or "", "note": _note(s), "pair": _pair(s), "uncertain": is_uncertain(s),
@@ -249,7 +254,7 @@ class App:
 
     def transcript(self, sid: str) -> dict:
         o = self._opened(sid)
-        sure = chances(o.book.segments, o.embs, self.lib)
+        sure = chances(o.book.segments, o.embs, self.lib, o.shared)
         return {"id": sid, "title": title_for(sid),
                 "names": self._npc_names(o.book.segments),
                 "lines": [self._line(o, s, sure) for s in o.book.segments]}
@@ -308,7 +313,7 @@ class App:
                           "done": is_reviewed(s), **extra}
 
         out: dict = {"summary": None, "story": [], "teach": [], "talk": self._talk(segs)}
-        sure = chances(segs, o.embs, self.lib)
+        sure = chances(segs, o.embs, self.lib, o.shared)
         out["sure"] = round(100 * sum(1.0 if is_reviewed(s) else sure.get(s.id, 0.0)
                                       for s in segs) / max(1, len(segs)))
         if saved:
@@ -440,11 +445,11 @@ class App:
         o, sess = self._opened(sid), self.session(sid)
         if not (sess.done("matched") and sess.done("embeddings")):
             raise Problem("The voiceprints for this session are missing.")
-        matched, embs, cfg = load_segments(sess.matched), load_embeddings(sess), Settings()
+        matched = load_segments(sess.matched)
         if [(s.id, s.start, s.end) for s in matched] != [
                 (s.id, s.start, s.end) for s in o.book.segments]:
             raise Problem("This transcript is older than its voice matching. Update it first.")
-        apply_matches(matched, embs, self.lib, cfg.threshold, cfg.margin)
+        rematch(sess, matched, self.lib, Settings())
         shutil.copy2(sess.labeled_json, sess.root / "labeled.before-recheck.json")
         changed = []
         for new in matched:
@@ -567,8 +572,8 @@ class App:
 
     def end_naming(self, sid: str, body: dict) -> dict:
         self.naming(sid)
-        n, sess, cfg = self._naming.pop(sid), self.session(sid), Settings()
-        apply_matches(n.segments, n.round.embs, self.lib, cfg.threshold, cfg.margin)
+        n, sess = self._naming.pop(sid), self.session(sid)
+        rematch(sess, n.segments, self.lib, Settings())
         save_json(sess.matched, n.segments)
         return self.state()
 

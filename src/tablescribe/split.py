@@ -133,6 +133,7 @@ def undo_split(sess: Session) -> bool:
     if not (sess.whole_segments.exists() and sess.whole_embeddings.exists()):
         return False
     sess.split_marker.unlink(missing_ok=True)
+    sess.short.unlink(missing_ok=True)  # by line number, which changes
     shutil.copy2(sess.whole_embeddings, sess.embeddings)
     shutil.copy2(sess.whole_segments, sess.segments)
     return True
@@ -196,6 +197,7 @@ def split_session(sess: Session, lib: VoiceLibrary, e: Embedder, min_clips: int 
         for s, row in zip(fresh, e.embed(sess.audio, [(s.start, s.end) for s in fresh])):
             prints[s.id] = np.asarray(row)
 
+    sess.short.unlink(missing_ok=True)  # by line number, which changes
     shutil.copy2(sess.segments, sess.whole_segments)
     shutil.copy2(sess.embeddings, sess.whole_embeddings)
     tmp = sess.embeddings.with_name("embeddings.tmp.npz")

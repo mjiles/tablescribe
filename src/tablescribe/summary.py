@@ -27,7 +27,7 @@ MIN_LEAD = 0.15  # and how far ahead of the second voice
 def is_uncertain(s: Segment) -> bool:
     """Who spoke is in doubt (an unknown role alone is not worth a listen)."""
     return not is_reviewed(s) and (s.person is None or any(
-        f == "crosstalk" or f.startswith("unclear:") for f in s.flags))
+        f in ("crosstalk", "several") or f.startswith("unclear:") for f in s.flags))
 
 
 def _doubt(s: Segment) -> str:
@@ -35,7 +35,8 @@ def _doubt(s: Segment) -> str:
         return ""
     close = next((f[len("unclear:"):].replace("|", " and maybe ") for f in s.flags
                   if f.startswith("unclear:")), "")
-    return " {?" + (close or ("voice unknown" if s.person is None else "maybe several people")) + "}"
+    return " {?" + (close or ("several people" if "several" in s.flags else "voice unknown"
+                              if s.person is None else "maybe several people")) + "}"
 
 
 def build_prompt(segments: list[Segment], cfg: TableConfig) -> str:
@@ -146,7 +147,7 @@ def teaching_lines(segments: list[Segment], embs: dict[int, np.ndarray], lib: Vo
     ranked = []
     for s in segments:
         v = embs.get(s.id)
-        if (v is None or s.id in blocked or is_reviewed(s) or "crosstalk" in s.flags
+        if (v is None or s.id in blocked or is_reviewed(s) or {"crosstalk", "several"} & set(s.flags)
                 or not 2.0 <= s.end - s.start <= 8.0 or len(s.text.split()) < 4
                 or not np.all(np.isfinite(v))):
             continue
