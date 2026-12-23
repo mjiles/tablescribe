@@ -293,3 +293,136 @@ def test_adding_a_recording(web, app, monkeypatch):
 def test_a_second_server_cannot_share_the_port(web, app):
     with pytest.raises(OSError):
         make_server(app, web.port)
+
+
+# ---- roles by hand ----
+
+def test_a_role_can_be_set_and_undone(app):
+    before = app.transcript("s04")["lines"][0]
+    line = app.role("s04", {"line": 0, "role": "npc: Grimsby "})
+    assert (line["role"], line["checked"], line["undo"]) == ("as Grimsby", False, True)
+    sess = app.session("s04")
+    assert load_segments(sess.labeled_json)[0].role == "npc:Grimsby"
+    assert app.transcript("s04")["names"][0] == "Grimsby"
+    assert app.undo("s04", {"line": 0}) == before
+
+
+@pytest.mark.parametrize("line,role", [(0, "pc:Thistle"), (0, "unclear"), (0, "npc:"), (0, 5),
+                                       (1, "ooc"), (2, "narration"), (2, "pc:Brindle")])
+def test_a_role_must_fit_the_speaker(app, line, role):
+    with pytest.raises(Problem):
+        app.role("s04", {"line": line, "role": role})
+
+
+def test_a_role_set_by_hand_survives_confirming_the_speaker_but_not_changing_it(app):
+    app.role("s04", {"line": 0, "role": "npc:Grimsby"})
+    assert app.answer("s04", {"line": 0, "names": ["Dana"]})["role"] == "as Grimsby"
+    assert app.answer("s04", {"line": 0, "names": ["Robin"]})["role"] == ""
+
+
+def test_a_role_set_by_hand_survives_finish(app):
+    from tablescribe.pipeline import finish_session
+    app.role("s04", {"line": 0, "role": "npc:Grimsby"})
+    finish_session(app.session("s04"), CFG, app.lib, lambda prompt: "[]")
+    assert load_segments(app.session("s04").labeled_json)[0].role == "npc:Grimsby"
+
+
+# ---- summary and what to check ----
+
+def reply(**kw):
+    return json.dumps({"recap": "They found the door.", "events": [{"line": 0, "text": "A door."}],
+                       "check": [{"line": 1, "why": "Someone made a promise."}], **kw})
+
+
+def summarized(app, text):
+    from tablescribe.summary import summarize
+    s = app.session("s04")
+    return summarize(s, load_segments(s.labeled_json), CFG, lambda prompt: text)
+
+
+def test_summary_points_at_lines_and_ignores_made_up_ones(app):
+    summarized(app, "Here:\n" + reply(
+        events=[{"line": 99, "text": "x"}, {"line": 0, "text": "A door."}, "junk"],
+        check=[{"line": 0, "why": "not in doubt"}, {"line": 1, "why": "A promise."}, {"line": True, "why": "x"}]))
+    got = app.summary("s04")
+    assert got["summary"]["recap"] == "They found the door."
+    assert [e["line"] for e in got["summary"]["events"]] == [0]
+    assert [(e["line"], e["why"]) for e in got["story"]] == [(1, "A promise.")]
+
+
+def test_summary_counts_lines_checked_since_and_marks_them_done(app):
+    summarized(app, reply())
+    app.answer("s04", {"line": 1, "names": ["Sam"]})
+    got = app.summary("s04")
+    assert got["summary"]["corrected"] == 1 and got["story"][0]["done"]
+
+
+def test_unusable_summary_is_an_error_and_keeps_the_old_one(app):
+    summarized(app, reply())
+    with pytest.raises(RuntimeError):
+        summarized(app, "Sorry, no.")
+    assert app.summary("s04")["summary"]["recap"] == "They found the door."
+
+
+def test_summary_prompt_leaves_out_table_talk_and_marks_doubt():
+    from tablescribe.summary import build_prompt
+    p = build_prompt([seg(0, 1.0, role="ooc"), seg(1, 4.0, None),
+                      seg(2, 8.0, "Sam", flags=["unclear:Sam|Robin"])], CFG)
+    assert "words 0" not in p and "{?voice unknown}" in p and "{?Sam or Robin}" in p
+
+
+def test_teaching_lines_prefer_the_least_known_voice_and_skip_the_answer_key(app):
+    from tablescribe.summary import teaching_lines
+    e = np.eye(8)
+    for _ in range(9):
+        app.lib.add("Dana", e[0])
+    app.lib.add("Robin", e[1])
+    app.lib.add("Sam", e[2])
+    segs = [seg(0, 1.0, None), seg(1, 5.0, None), seg(2, 9.0, None), seg(3, 13.0, "Dana")]
+    for s in segs:
+        s.text = "enough words to hear"
+    embs = {0: e[0], 1: e[1], 2: e[2], 3: e[0]}
+    assert [w for _, w, _ in teaching_lines(segs, embs, app.lib, app.members, set())][-1] == "Dana"
+    assert {s.id for s, *_ in teaching_lines(segs, embs, app.lib, app.members, {1})} == {0, 2}
+
+
+def test_recheck_uses_new_voices_and_keeps_answers_and_roles(app):
+    app.answer("s04", {"line": 2, "names": ["Sam"]})
+    app.lib.add("Dana", np.eye(8)[0])
+    app.lib.add("Robin", np.eye(8)[1])
+    assert app.recheck("s04", {})["changed"] >= 1
+    a, b, c, _ = load_segments(app.session("s04").labeled_json)
+    assert (a.person, a.role) == ("Dana", "narration")
+    assert (b.person, b.role) == ("Robin", None)
+    assert c.person == "Sam" and c.confirmed
+    s = app.state()["sessions"][0]
+    assert not s["outdated"] and s["missingRoles"] >= 1
+
+
+# ---- character voices ----
+
+def npc(i, start, name, dur=4.0, **kw):
+    s = seg(i, start, role=f"npc:{name}", dur=dur, **kw)
+    s.text = "one two three four five"
+    return s
+
+
+def test_characters_offer_clean_clips_from_different_sessions(app):
+    make_session(app.data, "s05", [npc(0, 1, "Grimsby"), npc(1, 6, "Grimsby"),
+                                   npc(2, 12, "Grimsby", flags=["crosstalk"]), npc(3, 18, "Grimsby", dur=1.0)])
+    make_session(app.data, "s06", [npc(0, 1, "grimsby"), npc(1, 8, "Olla Fen"), npc(2, 14, "Olla")])
+    got = {c["name"]: c for c in app.characters()["characters"]}
+    assert (got["Grimsby"]["lines"], got["Grimsby"]["sessions"]) == (5, 2)
+    assert [k["session"] for k in got["Grimsby"]["clips"]][:2] == ["s05", "s06"]
+    assert len(got["Grimsby"]["clips"]) == 3 and got["Olla"]["maybe"] == "Olla Fen"
+
+
+def test_pin_join_and_separate_characters(app):
+    make_session(app.data, "s06", [npc(0, 1, "Olla Fen"), npc(1, 8, "Olla"), npc(2, 14, "Olla Fen")])
+    app.note_character({"pin": ["s06", 14]})
+    got = app.note_character({"name": "Olla", "same": "Olla Fen"})["characters"]
+    assert [c["name"] for c in got] == ["Olla Fen"] and got[0]["joined"] == ["Olla"]
+    assert got[0]["clips"][0]["pinned"] and got[0]["clips"][0]["start"] == 14
+    assert len(app.note_character({"name": "Olla", "same": None})["characters"]) == 2
+    with pytest.raises(Problem):
+        app.note_character({"name": "Olla", "same": "olla"})

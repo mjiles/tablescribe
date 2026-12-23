@@ -1,4 +1,5 @@
-"""The `tablescribe` command line: run, name, review, finish, batch, glossary, gold, eval."""
+"""The `tablescribe` command line: run, name, review, finish, summary, ui, batch, glossary,
+gold, eval."""
 from __future__ import annotations
 
 import os
@@ -301,6 +302,25 @@ def review(session: str, pad: float = typer.Option(3.0, "--pad", help="Seconds e
     result = run_review(sess, load_segments(src), ctx.lib, io, player, embed,
                         pad_s=pad, cfg=ctx.cfg)
     typer.echo(f"Review: {result.done} done, {result.remaining} remaining.")
+
+
+@app.command()
+@_guard
+def summary(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Summarize a finished session with Claude (text only) and list lines worth checking."""
+    from tablescribe.summary import summarize
+
+    ctx = _ctx(data, table)
+    sess = _existing(ctx, session, "labeled")
+    _, _, _, runner, *_ = build_deps(ctx.cfg)
+    if runner is None:
+        raise CliError("Claude Code is not available, so there is no summary.")
+    try:
+        out = summarize(sess, load_segments(sess.labeled_json), ctx.cfg, runner)
+    except RuntimeError as e:
+        raise CliError(str(e)) from None
+    typer.echo(out["recap"])
+    typer.echo(f"{len(out['events'])} events, {len(out['check'])} lines worth checking.")
 
 
 @app.command()

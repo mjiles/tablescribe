@@ -40,11 +40,12 @@ class ReviewEntry:
 class _Answer:
     """What one answer changed, so going back and answering again can undo it."""
     before: Segment
-    entry: dict
+    entry: dict | None  # None when only the role was set
     taught: tuple[str, np.ndarray] | None = None
     # From an earlier sitting's answer to this line, put back if this one is undone:
     replaced: list[dict] = field(default_factory=list)
     untaught: tuple[str, np.ndarray] | None = None
+    role: str | None = None  # set by hand, kept if the speaker is confirmed afterwards
 
 
 def ask_or_replay(io: IO, prompt: str, keys: dict[str, Callable[[], None]]) -> str:
@@ -154,6 +155,8 @@ class Reviewer:
     def record(self, seg: Segment, names: list[str], said: str) -> None:
         """Save an answer (no names = guest), first undoing this line's earlier one."""
         text = said or seg.text
+        earlier = self.answers.get(seg.id)
+        by_hand = (seg.person, earlier.role) if earlier and earlier.role else None
         self._revert(seg)
         before = replace(seg, flags=list(seg.flags))
         replaced = ([e for e in self.entries if e.get("segment_id") == seg.id]
@@ -172,6 +175,8 @@ class Reviewer:
         else:
             if names[0] != seg.person:
                 seg.role = None  # the old speaker's role; finish assigns a new one
+            if by_hand and by_hand[0] == names[0]:
+                seg.role = by_hand[1]
             seg.person = names[0]
             if len(names) == 1:
                 seg.confirmed, seg.flags = True, []
@@ -180,8 +185,20 @@ class Reviewer:
             else:
                 seg.flags, seg.confirmed = ["crosstalk-confirmed:" + ",".join(names)], False
         entry = asdict(ReviewEntry(seg.id, seg.start, seg.end, names or ["guest"], seg.text))
-        self.answers[seg.id] = _Answer(before, entry, taught, replaced, untaught)
+        self.answers[seg.id] = _Answer(before, entry, taught, replaced, untaught,
+                                       by_hand[1] if by_hand and seg.role == by_hand[1] else None)
         self.entries.append(entry)
+        _persist(self.session, self.segments, self.entries)
+
+    def save(self) -> None:
+        _persist(self.session, self.segments, self.entries)
+
+    def set_role(self, seg: Segment, role: str) -> None:
+        """Correct who a line is spoken as. Says nothing about who spoke it."""
+        if seg.id not in self.answers:
+            self.answers[seg.id] = _Answer(replace(seg, flags=list(seg.flags)), None)
+        self.answers[seg.id].role = seg.role = role
+        seg.flags = [f for f in seg.flags if f != "unclear-role"]
         _persist(self.session, self.segments, self.entries)
 
 

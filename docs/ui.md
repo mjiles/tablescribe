@@ -9,6 +9,10 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 - Lists sessions. Opening one shows the transcript, one color per person.
 - Click a line to hear it, then click who spoke. It saves at once and can be undone. Several people, a guest, and corrected words work too.
 - Uncertain lines are marked quietly. One switch shows only those.
+- Corrects who a line is spoken as: narrator, a character by name, or table talk.
+- Writes a session summary with key moments. Each one opens the line it came from.
+- Lists the few lines most worth an answer (below), and matches the session again with what it learned from them.
+- Collects clips of how the DM played each character, to hear before a session. Pin the best ones, and join two names for one character.
 - Adds a recording, shows progress, and resumes after an interruption.
 - Names new voices with the same buttons, only when a recording needs it.
 
@@ -25,7 +29,20 @@ Not in the page: accuracy scoring (`gold`, `eval`), glossary import, batch runs.
 - **Same rules as `review`.** Both use one `Reviewer` class, so clicking does exactly what typing does.
 - **No model loads while correcting.** A line's voiceprint was saved when the recording was processed, so an answer teaches the voice library at once. Lines in a session's answer key (`gold.json`) never teach it.
 - **Heavy work is a separate process.** The page starts the normal `run` and `finish` commands, one at a time. Closing the page or the server does not stop them; the Stop button does, and Resume picks up from the last saved stage.
+- **Ask about the lines that matter, not all of them.** A session can have hundreds of uncertain lines. Two short lists come first. *Check these first*: up to 12 uncertain lines where knowing who spoke would change the story, picked by Claude while it writes the summary. *Teach me these voices*: up to 8 clear lines from the people the tool knows least, picked from the voiceprints, with no Claude involved.
+- **The summary points at lines.** It is stored by time in the recording, so it survives a rebuild. A line number that does not exist is dropped, and the summary never edits the transcript.
 - **Only this computer can use it.** The server listens on 127.0.0.1, checks the address it was asked for, and requires a one-time key on every change, so another website open in the browser cannot read or edit a transcript.
+
+## Does it keep improving?
+
+It improves by hearing more named clips. I checked that, and a few alternatives, on one table's 149 named clips and the 6-minute answer key.
+
+- **More clips per person helps most.** Guessing clips it had not heard: 47% right with 2 clips each, 60% with 5, 65% with 8, and still climbing. Hence the "teach me" list.
+- **Matching a finished session again** changed 0 to 39 lines in each of 22 recordings. The answer key score did not move, so this pays off only after new answers.
+- **Tuning to one session's own confident lines** looked slightly better (85% against 79%), but on 33 clips that is two clips. Not built until there is more to test on.
+- **Comparing with the closest few clips instead of the average** was worse (77% against 81%).
+
+The speaker-separation model is still not retrained, so overlap does not improve this way.
 
 ## What other people would need
 

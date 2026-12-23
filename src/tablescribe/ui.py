@@ -11,6 +11,7 @@ import secrets
 import shutil
 import threading
 import webbrowser
+from collections import Counter
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ import soundfile as sf
 
 from tablescribe.archive import Session
 from tablescribe.audio import clip_bounds, read_clip
+from tablescribe.characters import collect, load_notes, save_notes
 from tablescribe.cli import _SAFE_ID, session_id_for
 from tablescribe.config import TableConfig
 from tablescribe.evaluate import answer_key_ids
@@ -31,6 +33,8 @@ from tablescribe.naming import NamingRound, table_members
 from tablescribe.output import to_markdown
 from tablescribe.pipeline import Settings, load_embeddings, readiness
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
+from tablescribe.roles import _clean_role, _role_ok
+from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
 from tablescribe.voices import VoiceLibrary, apply_matches
 
 CONTEXT_S = 3.0
@@ -59,12 +63,6 @@ def title_for(sid: str) -> str:
 
 def _sort_key(sid: str):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", sid) if t]
-
-
-def is_uncertain(s: Segment) -> bool:
-    """Who spoke is in doubt (an unknown role alone is not worth a listen)."""
-    return not is_reviewed(s) and (s.person is None or any(
-        f == "crosstalk" or f.startswith("unclear:") for f in s.flags))
 
 
 def _note(s: Segment) -> str:
@@ -150,8 +148,9 @@ class App:
             segs = load_segments(sess.labeled_json)
             out = {"state": "done", "outdated": key[0] < key[1],
                    "uncertain": sum(map(is_uncertain, segs)),
-                   "missingRoles": sum(is_reviewed(s) and s.role is None and s.person is not None
-                                       for s in segs)}
+                   # a new speaker and no role yet; "unclear-role" means it was tried
+                   "missingRoles": sum(s.role is None and s.person is not None
+                                       and "unclear-role" not in s.flags for s in segs)}
         elif key[1]:
             r = readiness(load_segments(sess.matched), self.cfg, self.lib, Settings())
             out = {"state": "ready" if r.ready_for_roles else "naming",
@@ -170,8 +169,9 @@ class App:
             item = {"id": p.name, "title": title_for(p.name), **self._summary(p.name, sess)}
             if job and job["sid"] == p.name:
                 what, share = progress(sess)
-                item.update(busy=True, doing="Working out roles" if job["kind"] == "finish"
-                            else what, share=None if job["kind"] == "finish" else round(share, 3))
+                doing = {"finish": "Working out roles", "summary": "Writing the summary"}
+                item.update(busy=True, kind=job["kind"], doing=doing.get(job["kind"], what),
+                            share=None if job["kind"] in doing else round(share, 3))
             elif p.name in self.jobs.failed:
                 item["error"] = self.jobs.failed[p.name]
             if sess.done("audio") and (copy := self._upload(p.name)):
@@ -185,7 +185,7 @@ class App:
 
     def _not_busy(self, sid: str) -> None:
         job = self.jobs.current()
-        if job and job["sid"] == sid:
+        if job and job["sid"] == sid and job["kind"] != "summary":  # that only reads
             raise Problem("This session is being worked on. Try again when it is done.", 409)
 
     # ---- reading and correcting ----
@@ -231,13 +231,19 @@ class App:
 
     def _line(self, o: _Open, s: Segment) -> dict:
         return {"id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
-                "role": _role(s), "note": _note(s), "uncertain": is_uncertain(s),
+                "role": _role(s), "as": s.role or "", "note": _note(s), "uncertain": is_uncertain(s),
                 "checked": is_reviewed(s), "undo": s.id in o.book.answers}
 
     def transcript(self, sid: str) -> dict:
         o = self._opened(sid)
         return {"id": sid, "title": title_for(sid),
+                "names": self._npc_names(o.book.segments),
                 "lines": [self._line(o, s) for s in o.book.segments]}
+
+    def _npc_names(self, segments: list[Segment]) -> list[str]:
+        """Suggestions when correcting an NPC: this session's first, then the glossary."""
+        here = Counter(s.role[4:] for s in segments if (s.role or "").startswith("npc:"))
+        return list(dict.fromkeys([*(n for n, _ in here.most_common()), *self.cfg.glossary]))
 
     def markdown(self, sid: str) -> str:
         return to_markdown(self._opened(sid).book.segments)
@@ -260,6 +266,115 @@ class App:
         o.book.record(seg, names, " ".join(text.split()))
         o.version = self.session(sid).labeled_json.stat().st_mtime_ns
         return self._line(o, seg)
+
+    def role(self, sid: str, body: dict) -> dict:
+        self._not_busy(sid)
+        o = self._opened(sid)
+        seg, role = self._find(o, body.get("line")), body.get("role")
+        role = _clean_role(" ".join(role.split())) if isinstance(role, str) else ""
+        if seg.person is None:
+            raise Problem("Pick who spoke first.")
+        if role == "unclear" or not _role_ok(role, seg, self.cfg) or len(role) > 80:
+            raise Problem("That does not fit who spoke.")
+        o.book.set_role(seg, role)
+        o.version = self.session(sid).labeled_json.stat().st_mtime_ns
+        return self._line(o, seg)
+
+    # ---- summary and what to check ----
+
+    def summary(self, sid: str) -> dict:
+        """The saved summary, and the lines most worth an answer: those the story turns
+        on (from the summary), then those that teach the voice library the most."""
+        o, sess = self._opened(sid), self.session(sid)
+        segs, saved = o.book.segments, load_summary(sess)
+
+        def at(point: dict, **extra) -> dict | None:
+            s = line_at(segs, point)
+            return s and {"line": s.id, "start": s.start, "words": s.text, "who": _who(s),
+                          "done": is_reviewed(s), **extra}
+
+        out: dict = {"summary": None, "story": [], "teach": []}
+        if saved:
+            out["summary"] = {
+                "made": saved["made"], "recap": saved["recap"],
+                "events": [e for p in saved["events"] if (e := at(p, text=p["text"]))],
+                "corrected": max(0, sum(map(is_reviewed, segs)) - saved["reviewed"])}
+            out["story"] = [e for p in saved["check"] if (e := at(p, why=p["why"]))]
+        if sess.done("embeddings") and sess.done("segments"):
+            same = {s.id: (s.start, s.end) for s in load_segments(sess.segments)}
+            embs = {i: v for i, v in load_embeddings(sess).items()
+                    if i in o.by_id and same.get(i) == (o.by_id[i].start, o.by_id[i].end)}
+            skip = answer_key_ids(sess.root, segs) | {e["line"] for e in out["story"]}
+            counts = {p: self.lib.count(p) for p in self.members}
+            for s, who, other in teaching_lines(segs, embs, self.lib, self.members, skip):
+                out["teach"].append(at({"start": s.start, "end": s.end},
+                                       why=(f"{who} or {other}? " if other else f"Is this {who}? ")
+                                       + f"I know {who} from {counts[who]} "
+                                         f"{'clip' if counts[who] == 1 else 'clips'}."))
+        return out
+
+    def summarize(self, sid: str, body: dict) -> dict:
+        self._opened(sid)
+        return self._start(sid, ["summary", sid])
+
+    def recheck(self, sid: str, body: dict) -> dict:
+        """Match this session again with the voices learned since. Reviewed lines and
+        lines whose speaker stays the same keep everything."""
+        self._not_busy(sid)
+        o, sess = self._opened(sid), self.session(sid)
+        if not (sess.done("matched") and sess.done("embeddings")):
+            raise Problem("The voiceprints for this session are missing.")
+        matched, embs, cfg = load_segments(sess.matched), load_embeddings(sess), Settings()
+        if [(s.id, s.start, s.end) for s in matched] != [
+                (s.id, s.start, s.end) for s in o.book.segments]:
+            raise Problem("This transcript is older than its voice matching. Update it first.")
+        apply_matches(matched, embs, self.lib, cfg.threshold, cfg.margin)
+        shutil.copy2(sess.labeled_json, sess.root / "labeled.before-recheck.json")
+        changed = 0
+        for new in matched:
+            s = o.by_id[new.id]
+            if is_reviewed(s):
+                continue
+            keep = [f for f in s.flags if f == "unclear-role" and new.person == s.person]
+            flags = [*new.flags, *(f for f in keep if f not in new.flags)]
+            if new.person != s.person:
+                changed += 1
+                s.role = None
+                o.book.answers.pop(s.id, None)  # a role set by hand was for the old speaker
+            s.person, s.person_score, s.flags = new.person, new.person_score, flags
+        save_json(sess.matched, matched)
+        o.book.save()  # after matched.json, so the transcript counts as up to date
+        o.version = sess.labeled_json.stat().st_mtime_ns
+        return {"changed": changed}
+
+    # ---- character voices ----
+
+    def characters(self) -> dict:
+        found = collect(self.data, self.cfg.dm)
+        for c in found:
+            for clip in c["clips"]:
+                clip["title"] = title_for(clip["session"])
+        return {"characters": found}
+
+    def note_character(self, body: dict) -> dict:
+        """{"pin": [session, start]} toggles a clip; {"name", "same"} joins two names,
+        and separates them again when "same" is null."""
+        notes, pin = load_notes(self.data), body.get("pin")
+        name, same = body.get("name"), body.get("same")
+        if (isinstance(pin, list) and len(pin) == 2 and isinstance(pin[0], str)
+                and isinstance(pin[1], (int, float))):
+            notes["pins"].remove(pin) if pin in notes["pins"] else notes["pins"].append(pin)
+        elif isinstance(name, str) and same is None and name in notes["same"]:
+            del notes["same"][name]
+        elif isinstance(name, str) and isinstance(same, str) and name.strip() and same.strip() \
+                and name.casefold() != same.casefold():
+            joined = {k: same if v.casefold() == name.casefold() else v
+                      for k, v in notes["same"].items() if k.casefold() != same.casefold()}
+            notes["same"] = {**joined, name: same}
+        else:
+            raise Problem("Bad request.")
+        save_notes(self.data, notes)
+        return self.characters()
 
     def undo(self, sid: str, body: dict) -> dict:
         self._not_busy(sid)
@@ -420,7 +535,8 @@ class _Body:
 
 _ACTIONS = {"answer": App.answer, "undo": App.undo, "name": App.name_clip,
             "name-undo": App.undo_name, "name-end": App.end_naming,
-            "finish": App.finish, "resume": App.resume}
+            "finish": App.finish, "resume": App.resume, "role": App.role,
+            "summarize": App.summarize, "recheck": App.recheck}
 
 
 def make_server(app: App, port: int) -> ThreadingHTTPServer:
@@ -478,7 +594,17 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
 
         def do_POST(self) -> None:
             self.close_connection = True  # an unread body must not be taken for a request
-            self._handle(self._post)
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                length = -1
+            self.body = _Body(self.rfile, max(length, 0))
+            self._handle(lambda: self._post(length))
+            if length <= MAX_JSON:
+                try:
+                    self.body.drain()  # refused early: see _Body
+                except OSError:
+                    pass
 
         def _get(self) -> None:
             url = urlsplit(self.path)
@@ -490,6 +616,10 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 with app.lock:
                     out = app.state()
                 return self._json(out)
+            if parts == ["api", "characters"]:
+                with app.lock:
+                    out = app.characters()
+                return self._json(out)
             if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
                 sid, what = parts[2:]
                 if what == "clip":
@@ -498,27 +628,24 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                     except (KeyError, ValueError):
                         raise Problem("That is not a stretch of the recording.") from None
                     return self._send(200, app.clip(sid, a, b, "around" in q), "audio/wav")
-                fn = {"transcript": app.transcript, "naming": app.naming}.get(what)
+                fn = {"transcript": app.transcript, "naming": app.naming,
+                      "summary": app.summary}.get(what)
                 if fn or what == "markdown":
                     with app.lock:
                         out = fn(sid) if fn else {"text": app.markdown(sid)}
                     return self._json(out)
             raise Problem("Not found.", 404)
 
-        def _post(self) -> None:
+        def _post(self, length: int) -> None:
             if not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
                 raise Problem("This page is out of date. Reload it.", 403)
-            try:
-                length = int(self.headers.get("Content-Length", ""))
-            except ValueError:
-                raise Problem("Bad request.") from None
             if length < 0:
                 raise Problem("Bad request.")
             url = urlsplit(self.path)
             parts = [unquote(p) for p in url.path.split("/") if p]
             if parts == ["api", "recordings"]:
                 q = {k: v[-1] for k, v in parse_qs(url.query).items()}
-                body = _Body(self.rfile, length)
+                body = self.body
                 try:
                     with app.lock:
                         sid, ext = app.new_id(q.get("name", ""), q.get("file", ""))
@@ -530,11 +657,14 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             if length > MAX_JSON:
                 raise Problem("Too long.", 413)
             try:
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(self.body.read(length) or b"{}")
             except ValueError:
                 raise Problem("Bad request.") from None
             if not isinstance(body, dict):
                 raise Problem("Bad request.")
+            if parts == ["api", "characters"]:
+                with app.lock:
+                    return self._json(app.note_character(body))
             if parts == ["api", "stop"]:
                 with app.lock:
                     return self._json(app.stop())

@@ -74,6 +74,28 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .acts { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .hint { color: var(--soft); font-size: 13.5px; margin: 0; }
 
+.tabs { display: flex; gap: 4px; margin: 8px 0 -4px -8px; }
+.tabs button { border-color: transparent; background: none; padding: 4px 8px; color: var(--soft); border-radius: 7px 7px 0 0; }
+.tabs button[aria-pressed=true] { color: var(--ink); font-weight: 620; box-shadow: inset 0 -2px 0 var(--accent); }
+.as { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.as button { padding: 4px 10px; font-size: 14px; }
+.as button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.as input { width: 180px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.page { max-width: 1020px; padding: 18px 28px 45vh; }
+.page h3 { font-size: 16px; font-weight: 650; margin: 28px 0 4px; }
+.page h3:first-child { margin-top: 0; }
+.page .recap { font: 17px/1.6 "Sitka Text", Georgia, serif; max-width: 68ch; margin: 6px 0; }
+.events { list-style: none; margin: 0 0 0 -12px; padding: 0; }
+.events .row { grid-template-columns: 66px minmax(0, 1fr); }
+.ask { margin: 10px 0 0 -12px; }
+.ask > .hint { padding: 0 12px; }
+.npc { border-bottom: 1px solid var(--line); }
+.npc summary { cursor: pointer; padding: 10px 4px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.npc summary b { font-weight: 620; }
+.npc > div { padding: 0 4px 16px; display: grid; gap: 6px; }
+.take { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; margin-left: -12px; }
+.take .row { grid-template-columns: 66px minmax(0, 1fr); }
+.take .words small { display: block; font: 12.5px "Segoe UI", sans-serif; color: var(--soft); }
 .center { max-width: 600px; padding: 40px 28px; display: grid; gap: 18px; }
 .center h2, .center p { margin: 0; }
 .quote { font: 21px/1.5 "Sitka Text", Georgia, serif; margin: 0; }
@@ -98,6 +120,8 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
   .row { grid-template-columns: 58px minmax(0, 1fr); }
   .words { grid-column: 1 / -1; }
   .fix { padding-left: 12px; }
+  .page { padding-inline: 16px; }
+  .events .words, .take .words { grid-column: auto; }
 }
 </style>
 </head>
@@ -106,6 +130,7 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
   <nav aria-label="Sessions">
     <h1>tablescribe</h1>
     <button class="main" id="add">Add a recording</button>
+    <button id="voices">Character voices</button>
     <ul id="sessions"></ul>
   </nav>
   <main id="main" tabindex="-1"></main>
@@ -130,6 +155,8 @@ const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
+const VOICES = "~voices";
+let tab = "lines", brief = null;
 let onlyDoubt = false, query = "", many = null, drafts = new Map(), sending = null, saving = false;
 
 function el(tag, props = {}, ...kids) {
@@ -167,9 +194,9 @@ const clock = t => { t = Math.floor(t); const p = n => String(n).padStart(2, "0"
 /* ---- sound ---- */
 let playingRow = null;
 function stopSound() { audio.pause(); if (playingRow) playingRow.classList.remove("playing"); playingRow = null; }
-function play(span, around, row) {
+function play(span, around, row, sid = current) {
   stopSound();
-  audio.src = `/api/sessions/${encodeURIComponent(current)}/clip?start=${span.start}&end=${span.end}${around ? "&around=1" : ""}`;
+  audio.src = `/api/sessions/${encodeURIComponent(sid)}/clip?start=${span.start}&end=${span.end}${around ? "&around=1" : ""}`;
   if (row) { row.classList.add("playing"); playingRow = row; }
   audio.play().catch(e => { if (e.name !== "AbortError" && e.name !== "NotAllowedError") toast("The clip could not be played."); });
 }
@@ -183,6 +210,7 @@ function about(s) {
           naming: "Needs names for voices", ready: "Ready to write up", paused: "Not finished"}[s.state];
 }
 function drawList() {
+  current === VOICES ? $("voices").setAttribute("aria-current", "page") : $("voices").removeAttribute("aria-current");
   const keep = document.activeElement?.dataset?.sid;
   $("sessions").replaceChildren(...state.sessions.map(s => {
     const b = el("button", {"data-sid": s.id, onclick: () => go(s.id)}, s.title,
@@ -205,21 +233,25 @@ async function refresh(data) {
 async function go(sid) {
   if (sid === current) return;
   stopSound();
-  current = sid; script = null; openId = null; many = null; drafts.clear(); query = ""; view = "";
+  current = sid; script = null; openId = null; many = null; drafts.clear(); query = ""; view = ""; tab = "lines"; brief = null;
   history.replaceState(null, "", "#" + sid);
   drawList(); await guard(show)(); main.scrollTop = 0;
 }
 
 /* Redraw only when the kind of screen changes, so polling never disturbs typing. */
 async function show() {
+  if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices((await api("characters")).characters); } return; }
   const s = session();
-  const next = !s ? "none" : s.busy ? "busy" : s.error && s.state !== "done" ? "error"
+  const next = !s ? "none" : s.busy && s.kind !== "summary" ? "busy" : s.error && s.state !== "done" ? "error"
     : s.state === "done" ? "script" : s.state;
   if (next === "script") {
-    if (view !== "script:" + s.id || !script) {
-      const sid = s.id, got = await on(sid, "transcript");
+    const want = `script:${s.id}:${tab}${tab === "summary" && s.busy ? ":busy" : ""}`;
+    if (view !== want || !script) {
+      const sid = s.id;
+      const got = view.startsWith(`script:${sid}:`) && script ? script : await on(sid, "transcript");
+      const about = tab === "summary" ? await on(sid, "summary") : null;
       if (sid !== current) return;
-      script = got; view = "script:" + sid; drawScript();
+      script = got; brief = about; view = want; drawScript(s);
     }
     drawNotice(s);
   } else if (next === "naming") {
@@ -228,32 +260,75 @@ async function show() {
 }
 
 /* ---- transcript ---- */
-function drawScript() {
+async function pick(name) {
+  if (tab === name) return;
+  stopSound(); openId = null; many = null; tab = name;
+  await show(); main.scrollTop = 0;
+}
+function drawScript(s) {
+  const tabs = el("div", {class: "tabs"}, ...[["lines", "Transcript"], ["summary", "Summary"]].map(([id, name]) =>
+    el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
+  if (tab === "summary") {
+    main.replaceChildren(el("header", {}, el("h2", {}, script.title), tabs, el("div", {class: "notice", id: "notice", hidden: true})),
+      el("div", {class: "page"}, ...drawSummary(s)));
+    return;
+  }
   const search = el("input", {type: "search", placeholder: "Search words or people", "aria-label": "Search this transcript",
     oninput: e => { query = e.target.value.trim().toLowerCase(); filter(); }});
   const doubt = el("input", {type: "checkbox", checked: onlyDoubt, onchange: e => { onlyDoubt = e.target.checked; filter(); }});
   main.replaceChildren(
-    el("header", {}, el("h2", {}, script.title),
+    el("header", {}, el("h2", {}, script.title), tabs,
       el("div", {class: "tools"}, search, el("label", {}, doubt, "Only uncertain lines"),
         el("span", {class: "hint", id: "count", role: "status"}), el("span", {class: "gap"}),
         el("button", {id: "roles", hidden: true, onclick: guard(update),
-          title: "Works out who was in character on lines you corrected. Sends the words, never the audio, to Claude."}),
+          title: "Works out who was in character on lines with a new speaker. Sends the words, never the audio, to Claude."}),
         el("button", {onclick: guard(copyText)}, "Copy transcript")),
       el("div", {class: "notice", id: "notice", hidden: true})),
     el("div", {id: "lines"}, ...script.lines.map(drawLine)));
   filter();
 }
+/* ---- summary, and the lines worth checking ---- */
+const line = id => script.lines.find(l => l.id === id);
+async function jump(id) { await pick("lines"); open(id); node(id).scrollIntoView({block: "center"}); }
+function drawSummary(s) {
+  const sum = brief.summary, asks = [...brief.story, ...brief.teach];
+  const write = el("button", {class: sum ? "" : "main", disabled: s.busy, onclick: guard(async () => refresh(await on(current, "summarize", {})))},
+    s.busy ? "Writing the summary\u2026" : sum ? "Write it again" : "Write a summary");
+  const list = items => items.map(a => el("div", {class: "ask"}, el("p", {class: "hint"}, a.why), drawLine(line(a.line))));
+  return [
+    el("h3", {}, "What happened"),
+    ...(sum ? sum.recap.split(/\n+/).map(t => el("p", {class: "recap"}, t))
+            : [el("p", {}, "No summary yet. Writing one also finds the uncertain lines that matter to the story.")]),
+    sum?.corrected ? el("p", {class: "hint"}, `You have checked ${sum.corrected} ${sum.corrected === 1 ? "line" : "lines"} since this was written.`) : "",
+    el("div", {class: "acts"}, write, el("span", {class: "hint"}, "Sends the words, never the audio, to Claude.")),
+    ...(sum?.events.length ? [el("h3", {}, "Key moments"), el("ul", {class: "events"}, ...sum.events.map(e =>
+      el("li", {}, el("button", {class: "row", title: "Go to this line", onclick: guard(() => jump(e.line))},
+        el("span", {class: "time"}, clock(e.start)), el("span", {class: "words"}, e.text)))))] : []),
+    ...(brief.story.length ? [el("h3", {}, "Check these first"),
+      el("p", {class: "hint"}, "The story depends on who said these."), ...list(brief.story)] : []),
+    ...(brief.teach.length ? [el("h3", {}, "Teach me these voices"),
+      el("p", {class: "hint"}, "Clear lines from people I know least. Naming them helps every session."), ...list(brief.teach)] : []),
+    ...(asks.length ? [el("div", {class: "acts", style: "margin-top:22px"},
+      el("button", {onclick: guard(recheck)}, "Use my answers on the rest of this session"),
+      el("span", {class: "hint"}, "Matches the voices again. Lines you checked stay as they are."))] : []),
+  ].filter(Boolean);
+}
+async function recheck() {
+  const sid = current, {changed} = await on(sid, "recheck", {});
+  if (sid !== current) return;
+  openId = null; many = null; script = null; await refresh();
+  toast(changed ? `${changed} ${changed === 1 ? "line has" : "lines have"} a new speaker.` : "No lines changed.");
+}
 async function update() { await refresh(await on(current, "finish", {anyway: true})); }
 function drawNotice(s) {
   const roles = $("roles"), box = $("notice"); if (!box) return;
-  roles.hidden = !s.missingRoles || s.outdated;
-  roles.textContent = `Fill in roles (${s.missingRoles})`;
-  const text = [s.error && "The last update stopped: " + s.error,
+  if (roles) { roles.hidden = !s.missingRoles || s.outdated; roles.textContent = `Fill in roles (${s.missingRoles})`; }
+  const text = [s.error && "That stopped with a problem: " + s.error,
     s.outdated && "Voices were named or matched after this was written."].filter(Boolean).join(" ");
   if (box.dataset.text === text) return;
   box.dataset.text = text; box.hidden = !text;
-  box.replaceChildren(text, el("button", {onclick: guard(update)}, "Update transcript"),
-    el("span", {class: "hint"}, "Sends the words, never the audio, to Claude. Your corrections are kept."));
+  box.replaceChildren(text, ...(s.outdated ? [el("button", {onclick: guard(update)}, "Update transcript"),
+    el("span", {class: "hint"}, "Sends the words, never the audio, to Claude. Your corrections are kept.")] : []));
 }
 async function copyText() {
   const {text} = await on(current, "markdown");
@@ -292,6 +367,7 @@ function drawFix(l) {
   return el("div", {class: "fix"},
     el("p", {class: "hint"}, many ? "Pick everyone who spoke, then save." : "Who spoke? Click a name to save."),
     el("div", {class: "people"}, ...chips),
+    !many && drawAs(l),
     text,
     el("div", {class: "acts"},
       many ? el("button", {class: "main", disabled: many.size < 2, onclick: () => saveMany(l)}, "Save") : null,
@@ -300,7 +376,27 @@ function drawFix(l) {
       el("button", {class: "plain", onclick: () => play(l, false, node(l.id))}, "Hear it again"),
       el("button", {class: "plain", onclick: () => play(l, true, node(l.id))}, "Hear more around it"),
       l.undo && el("button", {class: "plain", onclick: guard(() => undo(l))}, "Undo"),
-      el("button", {class: "plain", onclick: nextDoubt}, "Next uncertain line")));
+      el("button", {class: "plain", onclick: nextDoubt}, tab === "summary" ? "Next one to check" : "Next uncertain line")));
+}
+function drawAs(l) {
+  const who = l.who[0]; if (!state.people.includes(who)) return null;
+  const set = role => change(l, "role", {line: l.id, role}, "Saved");
+  const choice = (role, name) => el("button", {"aria-pressed": String(l.as === role), onclick: () => set(role)}, name);
+  const row = el("div", {class: "as"}, el("span", {class: "hint"}, "Speaking as"));
+  if (who === state.dm) {
+    const npc = l.as.startsWith("npc:") ? l.as.slice(4) : "";
+    const field = el("input", {list: "npcs", placeholder: "Character name", "aria-label": "Character being voiced", autocomplete: "off"});
+    field.value = npc;
+    const send = () => field.value.trim() ? set("npc:" + field.value.trim()) : toast("Type the character's name.");
+    field.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+    row.append(choice("narration", "Narrator"), choice("ooc", "Table talk"), field,
+      el("button", {"aria-pressed": String(!!npc), onclick: send}, "Save character"),
+      el("datalist", {id: "npcs"}, ...script.names.map(n => el("option", {value: n}))));
+  } else {
+    const pc = state.characters[who];
+    row.append(...(pc ? [choice("pc:" + pc, pc)] : []), choice("ooc", "Table talk"));
+  }
+  return row;
 }
 const focusChip = (id, i) => node(id)?.querySelectorAll(".people button")[i]?.focus();
 function open(id, sound = true) {
@@ -337,15 +433,21 @@ function filter() {
   count(shown);
 }
 function count(shown = script.lines.filter(matches).length) {
+  if (!$("count")) return;
   $("count").textContent = onlyDoubt || query ? `${shown} of ${script.lines.length} lines` : `${script.lines.length} lines`;
 }
 function nextDoubt() {
+  if (tab === "summary") {
+    const ids = [...document.querySelectorAll("[data-line]")].map(n => Number(n.dataset.line));
+    const id = ids.slice(ids.indexOf(openId) + 1).find(id => !line(id).checked);
+    return id === undefined ? toast("That was the last one here.") : open(id);
+  }
   const from = script.lines.findIndex(l => l.id === openId);
   const l = script.lines.slice(from + 1).find(l => l.uncertain);
   l ? open(l.id) : toast("No more uncertain lines after this one.");
 }
 function move(step) {
-  const shown = script.lines.filter(l => !node(l.id).hidden), at = shown.findIndex(l => l.id === openId);
+  const shown = [...document.querySelectorAll("[data-line]")].filter(n => !n.hidden).map(n => line(Number(n.dataset.line))), at = shown.findIndex(l => l.id === openId);
   const l = at < 0 ? shown[0] : shown[at + step]; if (l) open(l.id);
 }
 document.addEventListener("keydown", e => {
@@ -385,6 +487,49 @@ async function drawNaming(s, data) {
       !n.asked && el("button", {class: "plain", onclick: guard(async () => refresh(await on(sid, "finish", {anyway: true})))}, "Write the transcript anyway"))));
   if (n.clip) play(n.clip);
 }
+
+/* ---- character voices ---- */
+function drawVoices(all, openName = null) {
+  let find = "";
+  const list = el("div"), names = el("datalist", {id: "allnpcs"}, ...all.map(c => el("option", {value: c.name})));
+  const note = (body, name) => guard(async () => drawVoices((await api("characters", body)).characters, name))();
+  const take = (c, k) => { const row = el("div", {class: "take"},
+    el("button", {class: "row", onclick: () => play(k, false, row, k.session)},
+      el("span", {class: "time"}, "\u25B6\uFE0E " + clock(k.end - k.start)),
+      el("span", {class: "words"}, k.text, el("small", {}, `${k.title}, ${clock(k.start)}`))),
+    el("button", {class: "plain", "aria-pressed": String(k.pinned), onclick: () => note({pin: [k.session, k.start]}, c.name)}, k.pinned ? "Unpin" : "Pin"));
+    return row; };
+  const card = c => {
+    const body = el("div"), fill = () => {
+      if (body.firstChild) return;
+      const other = el("input", {list: "allnpcs", placeholder: "Other name", "aria-label": `Another name for ${c.name}`, autocomplete: "off"});
+      const more = c.clips.slice(6);
+      body.append(...(c.clips.length ? c.clips.slice(0, 6).map(k => take(c, k)) : [el("p", {class: "hint"}, "No clear clip of this one yet.")]),
+        ...(more.length ? [el("div", {}, el("button", {class: "plain", onclick: e => e.target.parentNode.replaceWith(...more.map(k => take(c, k)))}, `${more.length} more clips`))] : []),
+        el("div", {class: "as"}, el("span", {class: "hint"}, "Same character as"), other,
+          el("button", {onclick: () => other.value.trim() ? note({name: c.name, same: other.value.trim()}, other.value.trim()) : toast("Type the other name.")}, "Join")),
+        ...c.joined.map(n => el("div", {class: "as"}, el("span", {class: "hint"}, `Includes ${n}`),
+          el("button", {class: "plain", onclick: () => note({name: n, same: null}, c.name)}, "Separate"))));
+    };
+    const box = el("details", {class: "npc", ontoggle: () => box.open && fill()},
+      el("summary", {}, el("b", {}, c.name),
+        el("span", {class: "hint"}, `${c.lines} ${c.lines === 1 ? "line" : "lines"} in ${c.sessions} ${c.sessions === 1 ? "session" : "sessions"}`),
+        c.maybe && el("button", {class: "plain", onclick: e => { e.preventDefault(); note({name: c.name, same: c.maybe}, c.maybe); }}, `Same as ${c.maybe}?`)), body);
+    if (c.name === openName) { fill(); box.open = true; }
+    return box;
+  };
+  const fillList = () => list.replaceChildren(...all.filter(c => c.name.toLowerCase().includes(find)).map(card));
+  const scroll = main.scrollTop;
+  main.replaceChildren(el("header", {}, el("h2", {}, "Character voices"),
+    el("div", {class: "tools"}, el("input", {type: "search", placeholder: "Search characters", "aria-label": "Search characters",
+      oninput: e => { find = e.target.value.trim().toLowerCase(); fillList(); }}),
+      el("span", {class: "hint"}, "How you played each one. Pin the clips that sound most like them."))),
+    el("div", {class: "page"}, list, names));
+  fillList();
+  if (!all.length) list.append(el("p", {}, "Characters appear here once a session has a transcript."));
+  main.scrollTop = scroll;
+}
+$("voices").onclick = () => go(VOICES);
 
 /* ---- other screens ---- */
 function drawOther(kind, s) {
