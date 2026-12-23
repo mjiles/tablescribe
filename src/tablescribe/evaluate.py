@@ -44,12 +44,15 @@ def load_gold(path: Path) -> list[GoldLine]:
 
 
 def answer_key_ids(root: Path, segments: list[Segment]) -> set[int]:
-    """Lines inside a session's answer key (gold.json). They must never teach the
-    voice library, or `eval` would score itself."""
-    path = Path(root) / "gold.json"
-    if not path.exists():
+    """Lines inside a session's answer key (gold.json, or the stretch chosen for one).
+    They must never teach the voice library, or `eval` would score itself."""
+    path, plan = Path(root) / "gold.json", Path(root) / "gold-plan.json"
+    spans = [(g.start, g.end) for g in load_gold(path)] if path.exists() else []
+    if plan.exists():
+        d = json.loads(plan.read_text(encoding="utf-8"))
+        spans.append((d["start"], d["end"]))
+    if not spans:
         return set()
-    spans = [(g.start, g.end) for g in load_gold(path)]
     return {s.id for s in segments if any(min(s.end, b) > max(s.start, a) for a, b in spans)}
 
 

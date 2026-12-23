@@ -69,7 +69,8 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .people button { display: flex; gap: 7px; align-items: center; }
 .people button::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--soft)); }
 .people button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
-.people kbd { font: 11.5px "Segoe UI", sans-serif; color: var(--soft); }
+.people kbd, .as kbd, .acts kbd { font: 11.5px "Segoe UI", sans-serif; color: var(--soft); margin-left: 6px; }
+.people kbd { margin-left: 0; font: 11.5px "Segoe UI", sans-serif; color: var(--soft); }
 .fix textarea { width: 100%; font: 16px/1.5 "Sitka Text", Georgia, serif; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; resize: vertical; }
 .acts { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .hint { color: var(--soft); font-size: 13.5px; margin: 0; }
@@ -89,6 +90,18 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .events .row { grid-template-columns: 66px minmax(0, 1fr); }
 .ask { margin: 10px 0 0 -12px; }
 .ask > .hint { padding: 0 12px; }
+.confirm { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.confirm p { margin: 0; font-weight: 600; }
+.confirm button.main { font-weight: 600; padding: 8px 16px; }
+.confirm button.main kbd { font: 11.5px "Segoe UI", sans-serif; opacity: .8; margin-left: 6px; }
+.confirm .ok { color: var(--accent); }
+.talk { display: grid; grid-template-columns: max-content minmax(60px, 380px) max-content; gap: 5px 12px; align-items: center; margin: 8px 0; }
+.talk i { display: block; height: 10px; border-radius: 5px; min-width: 2px; }
+.talk span:last-child, .talk .n { font-variant-numeric: tabular-nums; }
+.score { display: flex; flex-wrap: wrap; gap: 8px 34px; margin: 0; }
+.score div { display: grid; }
+.score dt { order: 2; color: var(--soft); font-size: 13.5px; }
+.score dd { margin: 0; font-size: 26px; font-weight: 650; }
 .npc { border-bottom: 1px solid var(--line); }
 .npc summary { cursor: pointer; padding: 10px 4px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .npc summary b { font-weight: 620; }
@@ -249,7 +262,7 @@ async function show() {
     if (view !== want || !script) {
       const sid = s.id;
       const got = view.startsWith(`script:${sid}:`) && script ? script : await on(sid, "transcript");
-      const about = tab === "summary" ? await on(sid, "summary") : null;
+      const about = tab === "summary" ? await on(sid, "summary") : tab === "key" ? await on(sid, "key") : null;
       if (sid !== current) return;
       script = got; brief = about; view = want; drawScript(s);
     }
@@ -266,8 +279,13 @@ async function pick(name) {
   await show(); main.scrollTop = 0;
 }
 function drawScript(s) {
-  const tabs = el("div", {class: "tabs"}, ...[["lines", "Transcript"], ["summary", "Summary"]].map(([id, name]) =>
+  const tabs = el("div", {class: "tabs"}, ...[["lines", "Transcript"], ["summary", "Summary"], ["key", "Accuracy"]].map(([id, name]) =>
     el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
+  if (tab === "key") {
+    main.replaceChildren(el("header", {}, el("h2", {}, script.title), tabs, el("div", {class: "notice", id: "notice", hidden: true})),
+      el("div", {class: "page", id: "keypage"}));
+    drawKey(brief); return;
+  }
   if (tab === "summary") {
     main.replaceChildren(el("header", {}, el("h2", {}, script.title), tabs, el("div", {class: "notice", id: "notice", hidden: true})),
       el("div", {class: "page"}, ...drawSummary(s)));
@@ -295,6 +313,7 @@ function drawSummary(s) {
   const write = el("button", {class: sum ? "" : "main", disabled: s.busy, onclick: guard(async () => refresh(await on(current, "summarize", {})))},
     s.busy ? "Writing the summary\u2026" : sum ? "Write it again" : "Write a summary");
   const list = items => items.map(a => el("div", {class: "ask"}, el("p", {class: "hint"}, a.why), drawLine(line(a.line))));
+  const minutes = t => t < 60 ? "under a minute" : `${Math.round(t / 60)} min`;
   return [
     el("h3", {}, "What happened"),
     ...(sum ? sum.recap.split(/\n+/).map(t => el("p", {class: "recap"}, t))
@@ -304,6 +323,11 @@ function drawSummary(s) {
     ...(sum?.events.length ? [el("h3", {}, "Key moments"), el("ul", {class: "events"}, ...sum.events.map(e =>
       el("li", {}, el("button", {class: "row", title: "Go to this line", onclick: guard(() => jump(e.line))},
         el("span", {class: "time"}, clock(e.start)), el("span", {class: "words"}, e.text)))))] : []),
+    el("h3", {}, "Who talked"),
+    el("div", {class: "talk"}, ...brief.talk.flatMap(t => [el("span", {}, t.who),
+      el("i", {style: `width:${100 * t.share / Math.max(...brief.talk.map(x => x.share))}%;background:${color(t.who)}`}),
+      el("span", {class: "n"}, t.share < 1 ? "under 1%" : `${Math.round(t.share)}%`, el("span", {class: "hint"}, "  " + minutes(t.seconds)))])),
+    el("p", {class: "hint"}, `Going by the names shown now. Overall, I expect about ${brief.sure}% of the names in this session to be right.`),
     ...(brief.story.length ? [el("h3", {}, "Check these first"),
       el("p", {class: "hint"}, "The story depends on who said these."), ...list(brief.story)] : []),
     ...(brief.teach.length ? [el("h3", {}, "Teach me these voices"),
@@ -343,7 +367,8 @@ function drawLine(l) {
       el("span", {class: "time"}, "\u25B6\uFE0E " + clock(l.start)),
       el("span", {class: "who"}, names, l.checked && el("span", {class: "check", title: "Checked by you"}, " \u2713"),
         l.role && el("small", {}, l.role), l.note && l.note !== "Not sure who" && el("small", {class: "doubt"}, l.note),
-        l.note === "Not sure who" && el("small", {class: "doubt"}, "Click to listen")),
+        l.note === "Not sure who" && el("small", {class: "doubt"}, "Click to listen"),
+        tab === "summary" && l.sure !== null && el("small", {}, `${l.sure}% sure`)),
       el("span", {class: "words"}, l.text)));
   if (l.id === openId) box.append(drawFix(l));
   return box;
@@ -365,7 +390,7 @@ function drawFix(l) {
     onclick: () => { if (many) { many.has(p) ? many.delete(p) : many.add(p); redraw(l.id); focusChip(l.id, i); } else save(l, p === "Guest" ? [] : [p]); }},
     p, i < 9 && el("kbd", {}, p === "Guest" ? "G" : String(i + 1))));
   return el("div", {class: "fix"},
-    el("p", {class: "hint"}, many ? "Pick everyone who spoke, then save." : "Who spoke? Click a name to save."),
+    many ? el("p", {class: "hint"}, "Pick everyone who spoke, then save.") : drawConfirm(l),
     el("div", {class: "people"}, ...chips),
     !many && drawAs(l),
     text,
@@ -376,7 +401,21 @@ function drawFix(l) {
       el("button", {class: "plain", onclick: () => play(l, false, node(l.id))}, "Hear it again"),
       el("button", {class: "plain", onclick: () => play(l, true, node(l.id))}, "Hear more around it"),
       l.undo && el("button", {class: "plain", onclick: guard(() => undo(l))}, "Undo"),
-      el("button", {class: "plain", onclick: nextDoubt}, tab === "summary" ? "Next one to check" : "Next uncertain line")));
+      !l.checked && el("button", {class: "plain", onclick: nextDoubt}, tab === "summary" ? "Next one to check" : "Next uncertain line")));
+}
+function drawConfirm(l) {
+  const known = l.who.length === 1 && state.people.includes(l.who[0]) ? l.who[0] : null;
+  if (l.checked) return el("div", {class: "confirm"},
+    el("p", {class: "ok"}, `\u2713 Saved. You said this was ${l.who.join(" and ")}.`),
+    el("button", {class: "main", onclick: nextDoubt}, "Next one to check", el("kbd", {}, "N")),
+    el("span", {class: "hint"}, "Wrong? Pick another name."));
+  if (!known) return el("div", {class: "confirm"}, el("p", {}, "I could not tell who this is. Who spoke?"));
+  const several = l.note === "More than one person?";
+  return el("div", {class: "confirm"},
+    el("p", {}, several ? `I heard ${known}, and maybe someone else.` : `I think this is ${known}.`),
+    l.sure !== null && el("span", {class: "hint"}, `${l.sure}% sure`),
+    el("button", {class: "main", onclick: () => save(l, [known])}, several ? `Yes, only ${known}` : `Yes, it's ${known}`, el("kbd", {}, "Y")),
+    el("span", {class: "hint"}, "If not, pick who it was:"));
 }
 function drawAs(l) {
   const who = l.who[0]; if (!state.people.includes(who)) return null;
@@ -451,6 +490,12 @@ function move(step) {
   const l = at < 0 ? shown[0] : shown[at + step]; if (l) open(l.id);
 }
 document.addEventListener("keydown", e => {
+  if (tab === "key" && $("keypage")) {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || $("adder").open || e.target.matches("input, textarea")) return;
+    const b = document.querySelector(`#keypage [data-key="${CSS.escape(e.key === " " ? "r" : e.key.toLowerCase())}"]`);
+    if (b) { e.preventDefault(); b.click(); }
+    return;
+  }
   if (e.ctrlKey || e.altKey || e.metaKey || $("adder").open || !view.startsWith("script:") || !script) return;
   if (e.key === "Escape" && openId !== null) return close();
   if (e.target.matches("input, textarea")) return;
@@ -458,10 +503,60 @@ document.addEventListener("keydown", e => {
   if (openId === null || e.repeat) return;
   const l = script.lines.find(x => x.id === openId), k = e.key.toLowerCase(), n = Number(k);
   if (k === " " && !e.target.closest(".fix")) { e.preventDefault(); audio.paused ? play(l, false, node(l.id)) : stopSound(); }
+  else if (k === "y" && !many && !l.checked && l.who.length === 1 && state.people.includes(l.who[0])) save(l, l.who);
   else if (k === "n") nextDoubt();
   else if (k === "g" && !many) save(l, []);
   else if (n >= 1 && n <= state.people.length) node(l.id).querySelectorAll(".people button")[n - 1].click();
 });
+
+/* ---- accuracy check ---- */
+function drawKey(k, person = null) {
+  const page = $("keypage"), sid = current; if (!page) return;
+  const show = (data, who) => { if (sid === current && tab === "key") drawKey(data, who); };
+  const button = (key, text, onclick, extra = {}) => el("button", {"data-key": key, onclick, ...extra}, text, el("kbd", {}, key.toUpperCase()));
+  if (!k.started) return page.replaceChildren(el("h3", {}, "How often am I right?"),
+    el("p", {class: "recap"}, "Listen to about six minutes of this session, one line at a time, and say who spoke. I hide my own guesses, then compare them with your answers."),
+    el("p", {class: "hint"}, "Around 100 short clips. Every answer is saved, so you can stop and come back. These lines never teach me voices, so the test stays fair."),
+    el("div", {class: "acts"}, el("button", {class: "main", onclick: guard(async () => show(await on(sid, "key-start", {})))}, "Start")));
+  const back = k.undo && el("button", {class: "plain", "data-key": "b", onclick: guard(async () => { stopSound(); show(await on(sid, "key-undo", {})); })}, "Go back one");
+  if (!k.line) {
+    const r = k.result, cell = (n, name) => el("div", {}, el("dt", {}, name), el("dd", {}, n + "%"));
+    return page.replaceChildren(el("h3", {}, "How often was I right?"),
+      el("p", {class: "hint"}, `Compared with your answers on ${k.total} lines, before any corrections.`),
+      el("dl", {class: "score"}, cell(r.right, "right person"), cell(r.wrong, "wrong person"), cell(r.unclear, "marked as uncertain"), cell(r.role, "right role")),
+      el("div", {class: "acts", style: "margin-top:16px"}, back || ""));
+  }
+  const l = k.line, words = el("textarea", {rows: 2, "aria-label": "Words on this line", spellcheck: "true"}); words.value = drafts.get("key" + l.id) ?? l.text;
+  words.addEventListener("input", () => drafts.set("key" + l.id, words.value));
+  const send = (who, role = "") => guard(async () => { if (saving) return; saving = true; stopSound();
+    try { show(await on(sid, "key-answer", {line: l.id, person: who, role, text: words.value})); } finally { saving = false; } })();
+  const bar = el("progress", {max: k.total, "aria-label": "Lines done"}); bar.value = k.done;
+  let ask;
+  if (!person) ask = [el("p", {class: "confirm"}, el("b", {}, "Who spoke?")),
+    el("div", {class: "people"}, ...state.people.map((p, i) => button(String(i + 1), p, () => drawKey(k, p), {style: `--c:${color(p)}`})),
+      button("s", "Several people", () => send("crosstalk")), button("g", "Guest", () => send("guest"))),
+    el("div", {class: "as"}, button("x", "Nobody, just noise", () => send("nobody")), button("u", "Can't tell", () => send("?")))];
+  else {
+    const row = el("div", {class: "as"});
+    if (person === state.dm) {
+      const name = el("input", {list: "keynpcs", placeholder: "Character name, if any", "aria-label": "Character name", autocomplete: "off"});
+      const npc = () => send(person, "npc:" + (name.value.trim() || "unnamed"));
+      name.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); npc(); } });
+      row.append(button("1", "Narrator", () => send(person, "narration")), button("2", "Table talk", () => send(person, "ooc")),
+        name, button("3", "A character", npc), el("datalist", {id: "keynpcs"}, ...script.names.map(n => el("option", {value: n}))));
+    } else {
+      const pc = state.characters[person];
+      row.append(...(pc ? [button("1", `In character (${pc})`, () => send(person, "pc:" + pc))] : []), button("2", "Table talk", () => send(person, "ooc")));
+    }
+    row.append(button("u", "Not sure", () => send(person)));
+    ask = [el("p", {class: "confirm"}, el("b", {}, `${person}, speaking as?`)), row,
+      el("div", {}, el("button", {class: "plain", "data-key": "b", onclick: () => drawKey(k)}, "Pick someone else"))];
+  }
+  page.replaceChildren(el("p", {class: "hint"}, `Line ${k.done + 1} of ${k.total}`), bar,
+    el("div", {class: "fix", style: "padding:16px 0 0"}, words, el("p", {class: "hint"}, "Fix the words only if they are clearly wrong."), ...ask,
+      el("div", {class: "acts"}, button("r", "Hear it again", () => play(l), {class: "plain"}), button("c", "Hear more around it", () => play(l, true), {class: "plain"}), !person && back || "")));
+  if (!person) play(l);
+}
 
 /* ---- naming ---- */
 async function drawNaming(s, data) {

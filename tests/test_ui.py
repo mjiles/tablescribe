@@ -426,3 +426,64 @@ def test_pin_join_and_separate_characters(app):
     assert len(app.note_character({"name": "Olla", "same": None})["characters"]) == 2
     with pytest.raises(Problem):
         app.note_character({"name": "Olla", "same": "olla"})
+
+
+# ---- confidence and talk time ----
+
+def test_sure_is_a_chance_and_disappears_once_checked(app):
+    app.lib.add("Dana", np.eye(8)[0])
+    app.lib.add("Robin", np.eye(8)[2])
+    a, b, c, _ = app.transcript("s04")["lines"]
+    assert a["sure"] == 97 and b["sure"] is None and c["sure"] == 34  # flagged as overlap
+    assert app.answer("s04", {"line": 0, "names": ["Dana"]})["sure"] is None
+
+
+def test_talk_shares_add_up_and_split_shared_lines(app):
+    app.answer("s04", {"line": 2, "names": ["Robin", "Dana"]})
+    talk = {t["who"]: t["share"] for t in app.summary("s04")["talk"]}
+    assert talk == {"Dana": 46.2, "Robin": 15.4, "Sam": 7.7, "Unknown voice": 30.8}
+
+
+# ---- accuracy check ----
+
+def long_session(app, sid="s08", n=300):
+    people = ["Dana", "Robin", "Sam"]
+    segs = [seg(i, i * 3.0, "Dana" if i < 150 else people[i % 3]) for i in range(n)]
+    return make_session(app.data, sid, segs)
+
+
+def test_accuracy_check_is_blind_resumable_and_scores_the_tool(app):
+    long_session(app)
+    assert not app.key("s08")["started"]
+    k = app.key_start("s08", {})
+    assert set(k["line"]) == {"id", "start", "end", "text"} and k["result"] is None
+    assert k["line"]["start"] >= 200  # where people take turns, not the monologue
+    first, total = k["line"]["id"], k["total"]
+    k = app.key_answer("s08", {"line": first, "person": "Robin", "role": "pc:Thistle"})
+    assert k["done"] == 1 and k["line"]["id"] == first + 1
+    assert app.key_undo("s08", {})["line"]["id"] == first
+    k, people = app.key("s08"), ["Dana", "Robin", "Sam"]
+    while k["line"]:
+        i = k["line"]["id"]
+        k = app.key_answer("s08", {"line": i, "person": people[i % 3] if i >= 150 else "Dana"})
+    assert (k["done"], k["result"]["right"], k["result"]["wrong"]) == (total, 100, 0)
+
+
+def test_the_check_stretch_never_teaches_and_avoids_known_lines(app):
+    from tablescribe.gold import pick_stretch
+    long_session(app)
+    app.transcript("s08")
+    line = app.key_start("s08", {})["line"]["id"]
+    app.answer("s08", {"line": line, "names": ["Sam"]})
+    assert app.lib.count("Sam") == 0
+    segs = [seg(i, i * 3.0) for i in range(300)]
+    assert pick_stretch(segs, set(range(300))) is None
+
+
+@pytest.mark.parametrize("body", [{"person": "Nobody Known"}, {"person": "Robin", "role": "narration"},
+                                  {"person": "?", "role": "ooc"}, {"person": "Dana", "text": 4}])
+def test_bad_answers_to_the_check_are_refused(app, body):
+    long_session(app)
+    line = app.key_start("s08", {})["line"]["id"]
+    with pytest.raises(Problem):
+        app.key_answer("s08", {"line": line, **body})

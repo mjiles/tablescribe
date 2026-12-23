@@ -11,12 +11,14 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 - Uncertain lines are marked quietly. One switch shows only those.
 - Corrects who a line is spoken as: narrator, a character by name, or table talk.
 - Writes a session summary with key moments. Each one opens the line it came from.
+- Shows each person's share of the talking time, and how sure the tool is of each name it asks about.
+- Checks its own accuracy: label about six minutes by ear, with the tool's guesses hidden, and see how often it was right.
 - Lists the few lines most worth an answer (below), and matches the session again with what it learned from them.
 - Collects clips of how the DM played each character, to hear before a session. Pin the best ones, and join two names for one character.
 - Adds a recording, shows progress, and resumes after an interruption.
 - Names new voices with the same buttons, only when a recording needs it.
 
-Not in the page: accuracy scoring (`gold`, `eval`), glossary import, batch runs. Those stay commands.
+Not in the page: glossary import and batch runs. Those stay commands.
 
 ## Approaches considered
 
@@ -31,6 +33,8 @@ Not in the page: accuracy scoring (`gold`, `eval`), glossary import, batch runs.
 - **Heavy work is a separate process.** The page starts the normal `run` and `finish` commands, one at a time. Closing the page or the server does not stop them; the Stop button does, and Resume picks up from the last saved stage.
 - **Ask about the lines that matter, not all of them.** A session can have hundreds of uncertain lines. Two short lists come first. *Check these first*: up to 12 uncertain lines where knowing who spoke would change the story, picked by Claude while it writes the summary. *Teach me these voices*: up to 8 clear lines from the people the tool knows least, picked from the voiceprints, with no Claude involved.
 - **The summary points at lines.** It is stored by time in the recording, so it survives a rebuild. A line number that does not exist is dropped, and the summary never edits the transcript.
+- **The percentage is a chance of being right, not a voice score.** Raw voice scores run from about 0.3 to 0.8 and mean little to a reader. I fitted a conversion on 151 named clips, each guessed without itself: lines given 70 to 90% were right 86% of the time, and lines given over 90% were right 96%. Lines flagged as possible overlap are cut to about a third, which is how often they were right in the answer key. On that key the average prediction was 58% and the truth 56%, but the overlap figure comes from the same key, so a second one is needed to confirm it.
+- **An answer key never teaches.** The stretch is locked out of the voice library as soon as it is chosen, and it is picked from lines the library has not heard. It favors stretches where many people talk, so it is probably harder than an average six minutes.
 - **Only this computer can use it.** The server listens on 127.0.0.1, checks the address it was asked for, and requires a one-time key on every change, so another website open in the browser cannot read or edit a transcript.
 
 ## Does it keep improving?

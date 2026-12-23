@@ -99,6 +99,34 @@ class VoiceLibrary:
         return (best if score >= threshold else None), score, runner
 
 
+# Turns voice scores into a chance of being right. Fitted on 151 named clips, each
+# guessed without itself, and checked on the one-speaker lines of an answer key.
+SHARPNESS = 24.0
+CROSSTALK_FACTOR = 0.35  # flagged lines named the right single person a third as often
+BORROWED = 0.5           # too short to match, named after a nearby line
+MOST = 0.97              # never claim certainty about a line nobody checked
+
+
+def chances(segments: list[Segment], embs: dict[int, np.ndarray],
+            lib: VoiceLibrary) -> dict[int, float]:
+    """Line id -> chance (0..1) that the person shown is right. Lines with nobody
+    shown are left out."""
+    people = lib.people()
+    centers = [_unit(lib._load(p).mean(axis=0)) for p in people]
+    out = {}
+    for s in segments:
+        if s.person is None:
+            continue
+        v, p = embs.get(s.id), BORROWED
+        if v is not None and s.person in people and np.all(np.isfinite(v)):
+            q = _unit(v)
+            raw = np.array([c @ q if c.shape == q.shape else -1.0 for c in centers])
+            e = np.exp(SHARPNESS * (raw - raw.max()))
+            p = float(e[people.index(s.person)] / e.sum())
+        out[s.id] = min(p, MOST) * (CROSSTALK_FACTOR if "crosstalk" in s.flags else 1.0)
+    return out
+
+
 def _gap(a: Segment, b: Segment) -> float:
     return max(0.0, max(a.start, b.start) - min(a.end, b.end))
 

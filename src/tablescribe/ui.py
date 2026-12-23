@@ -25,8 +25,9 @@ from tablescribe.audio import clip_bounds, read_clip
 from tablescribe.characters import collect, load_notes, save_notes
 from tablescribe.cli import _SAFE_ID, session_id_for
 from tablescribe.config import TableConfig
-from tablescribe.evaluate import answer_key_ids
+from tablescribe.evaluate import GoldLine, answer_key_ids, load_gold, score
 from tablescribe.flags import GUEST, is_reviewed
+from tablescribe.gold import CROSSTALK, NOBODY, UNSURE, _save, pick_stretch
 from tablescribe.jobs import Jobs, progress
 from tablescribe.models import Segment, load_segments, save_json
 from tablescribe.naming import NamingRound, table_members
@@ -35,7 +36,7 @@ from tablescribe.pipeline import Settings, load_embeddings, readiness
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
 from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
-from tablescribe.voices import VoiceLibrary, apply_matches
+from tablescribe.voices import VoiceLibrary, apply_matches, chances
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
@@ -98,6 +99,7 @@ class _Open:
     book: Reviewer
     by_id: dict[int, Segment]
     version: int
+    embs: dict[int, np.ndarray]  # voiceprints of lines that still match them
 
 
 @dataclass
@@ -191,22 +193,24 @@ class App:
     # ---- reading and correcting ----
 
     def _stored_print(self, sess: Session, segments: list[Segment]):
-        """line -> its saved voiceprint, or None when there is none that may teach."""
+        """(voiceprints by line, line -> the one that may teach, or None)."""
+        any_line = {s.id: s for s in segments}
         saved = ({s.id: s for s in load_segments(sess.segments)}
                  if sess.done("segments") and sess.done("embeddings") else {})
-        embs = load_embeddings(sess) if saved else {}
+        # ids only match while the lines are the same
+        embs = {i: v for i, v in (load_embeddings(sess) if saved else {}).items()
+                if any_line.get(i) is not None and i in saved
+                and (saved[i].start, saved[i].end) == (any_line[i].start, any_line[i].end)}
         blocked = answer_key_ids(sess.root, segments)
 
         def stored(seg: Segment) -> np.ndarray | None:
-            same = saved.get(seg.id)  # ids only match while the lines are the same
-            if (same is None or (same.start, same.end) != (seg.start, seg.end)
-                    or seg.id in blocked or seg.end - seg.start < MIN_TEACH_S):
+            if seg.id in blocked or seg.end - seg.start < MIN_TEACH_S:
                 return None
             vec = embs.get(seg.id)
             if vec is None or not np.all(np.isfinite(vec)):
                 return None
             return np.asarray(vec, dtype=float)
-        return stored
+        return embs, stored
 
     def _opened(self, sid: str) -> _Open:
         sess = self.session(sid)
@@ -216,7 +220,7 @@ class App:
         have = self._open.get(sid)
         if have is None or have.version != version:  # changed by another command: read again
             segments = load_segments(sess.labeled_json)
-            stored = self._stored_print(sess, segments)
+            embs, stored = self._stored_print(sess, segments)
 
             def teach(seg: Segment, person: str) -> np.ndarray | None:
                 vec = stored(seg)
@@ -225,20 +229,24 @@ class App:
                 return vec
 
             have = _Open(Reviewer(sess, segments, self.lib, teach, stored),
-                         {s.id: s for s in segments}, version)
+                         {s.id: s for s in segments}, version, embs)
             self._open[sid] = have
         return have
 
-    def _line(self, o: _Open, s: Segment) -> dict:
-        return {"id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
+    def _line(self, o: _Open, s: Segment, sure: dict[int, float] | None = None) -> dict:
+        if sure is None:
+            sure = chances([s], o.embs, self.lib)
+        return {"sure": None if is_reviewed(s) or s.id not in sure else round(sure[s.id] * 100),
+                "id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
                 "role": _role(s), "as": s.role or "", "note": _note(s), "uncertain": is_uncertain(s),
                 "checked": is_reviewed(s), "undo": s.id in o.book.answers}
 
     def transcript(self, sid: str) -> dict:
         o = self._opened(sid)
+        sure = chances(o.book.segments, o.embs, self.lib)
         return {"id": sid, "title": title_for(sid),
                 "names": self._npc_names(o.book.segments),
-                "lines": [self._line(o, s) for s in o.book.segments]}
+                "lines": [self._line(o, s, sure) for s in o.book.segments]}
 
     def _npc_names(self, segments: list[Segment]) -> list[str]:
         """Suggestions when correcting an NPC: this session's first, then the glossary."""
@@ -293,25 +301,127 @@ class App:
             return s and {"line": s.id, "start": s.start, "words": s.text, "who": _who(s),
                           "done": is_reviewed(s), **extra}
 
-        out: dict = {"summary": None, "story": [], "teach": []}
+        out: dict = {"summary": None, "story": [], "teach": [], "talk": self._talk(segs)}
+        sure = chances(segs, o.embs, self.lib)
+        out["sure"] = round(100 * sum(1.0 if is_reviewed(s) else sure.get(s.id, 0.0)
+                                      for s in segs) / max(1, len(segs)))
         if saved:
             out["summary"] = {
                 "made": saved["made"], "recap": saved["recap"],
                 "events": [e for p in saved["events"] if (e := at(p, text=p["text"]))],
                 "corrected": max(0, sum(map(is_reviewed, segs)) - saved["reviewed"])}
             out["story"] = [e for p in saved["check"] if (e := at(p, why=p["why"]))]
-        if sess.done("embeddings") and sess.done("segments"):
-            same = {s.id: (s.start, s.end) for s in load_segments(sess.segments)}
-            embs = {i: v for i, v in load_embeddings(sess).items()
-                    if i in o.by_id and same.get(i) == (o.by_id[i].start, o.by_id[i].end)}
+        if o.embs:
             skip = answer_key_ids(sess.root, segs) | {e["line"] for e in out["story"]}
             counts = {p: self.lib.count(p) for p in self.members}
-            for s, who, other in teaching_lines(segs, embs, self.lib, self.members, skip):
+            for s, who, other in teaching_lines(segs, o.embs, self.lib, self.members, skip):
                 out["teach"].append(at({"start": s.start, "end": s.end},
                                        why=(f"{who} or {other}? " if other else f"Is this {who}? ")
                                        + f"I know {who} from {counts[who]} "
                                          f"{'clip' if counts[who] == 1 else 'clips'}."))
         return out
+
+    def _talk(self, segs: list[Segment]) -> list[dict]:
+        """Each person's share of the talking time, by the names shown now."""
+        time: Counter = Counter()
+        for s in segs:
+            who = _who(s) or ["Unknown voice"]
+            for p in who:
+                time[p] += max(0.0, s.end - s.start) / len(who)
+        total = sum(time.values()) or 1.0
+        order = sorted(time, key=lambda p: (p == "Unknown voice", p == "Guest", -time[p]))
+        return [{"who": p, "share": round(100 * time[p] / total, 1), "seconds": round(time[p])}
+                for p in order]
+
+    # ---- accuracy check: an answer key labelled by ear, blind ----
+
+    def _key_lines(self, sess: Session) -> tuple[dict | None, list[Segment], list[GoldLine]]:
+        plan_path, path = sess.root / "gold-plan.json", sess.root / "gold.json"
+        plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else None
+        gold = load_gold(path) if path.exists() else []
+        segs = load_segments(sess.matched) if sess.done("matched") else []
+        inside = [s for s in segs if plan and plan["start"] <= s.start < plan["end"]]
+        return plan, inside, gold
+
+    def key(self, sid: str) -> dict:
+        """Where the check stands. Says nothing about the tool's own guesses until it is done."""
+        sess = self.session(sid)
+        plan, inside, gold = self._key_lines(sess)
+        done = {(g.start, g.end) for g in gold}
+        left = [s for s in inside if (s.start, s.end) not in done]
+        out: dict = {"started": bool(plan or gold), "total": len(inside) or len(gold),
+                     "done": len(inside) - len(left) if inside else len(gold),
+                     "undo": bool(plan and gold), "line": None, "result": None}
+        if left:
+            s = left[0]
+            out["line"] = {"id": s.id, "start": s.start, "end": s.end, "text": s.source_text or s.text}
+        elif gold:
+            out["result"] = self._key_result(sess, gold)
+        return out
+
+    def _key_result(self, sess: Session, gold: list[GoldLine]) -> dict:
+        """Scores the tool's own guesses: corrections made by hand do not count for it."""
+        segs = load_segments(sess.matched)
+        if sess.done("labeled"):
+            roles = {(s.start, s.end, s.person): s.role for s in load_segments(sess.labeled_json)}
+            for s in segs:
+                s.role = roles.get((s.start, s.end, s.person))
+        m = score(segs, gold, self.cfg.glossary)
+        return {"right": round(100 * m.person_accuracy), "wrong": round(100 * m.wrong_rate),
+                "unclear": round(100 * m.unclear_rate), "role": round(100 * m.role_accuracy),
+                "seconds": round(gold[-1].end - gold[0].start)}
+
+    def key_start(self, sid: str, body: dict) -> dict:
+        self._not_busy(sid)
+        o, sess = self._opened(sid), self.session(sid)
+        if (sess.root / "gold.json").exists() or (sess.root / "gold-plan.json").exists():
+            return self.key(sid)
+        known = [self.lib._load(p) for p in self.lib.people()]
+        heard = {s.id for s in o.book.segments if is_reviewed(s)}
+        for i, v in o.embs.items():  # lines the voice library learned from
+            v = np.asarray(v, dtype=float)
+            n = np.linalg.norm(v)
+            if n and any(k.shape[1] == v.size and np.max(
+                    k @ v / (np.linalg.norm(k, axis=1) * n + 1e-12)) > 0.95 for k in known):
+                heard.add(i)
+        span = pick_stretch(load_segments(sess.matched), heard)
+        if span is None:
+            raise Problem("There is no six-minute stretch here that I have not learned from. "
+                          "Try another session.")
+        path = sess.root / "gold-plan.json"
+        path.write_text(json.dumps({"start": span[0], "end": span[1]}), encoding="utf-8")
+        self._open.pop(sid, None)  # these lines may not teach from now on
+        self._naming.pop(sid, None)
+        return self.key(sid)
+
+    def key_answer(self, sid: str, body: dict) -> dict:
+        sess = self.session(sid)
+        plan, inside, gold = self._key_lines(sess)
+        s = next((s for s in inside if s.id == body.get("line")), None)
+        if s is None or any((g.start, g.end) == (s.start, s.end) for g in gold):
+            raise Problem("That line is not waiting for an answer.", 409)
+        person, role, text = body.get("person"), body.get("role", ""), body.get("text", "")
+        if person not in (*self.members, CROSSTALK, "guest", NOBODY, UNSURE):
+            raise Problem("Pick someone from the list.")
+        if not isinstance(role, str) or not isinstance(text, str):
+            raise Problem("Bad request.")
+        role = _clean_role(" ".join(role.split()))
+        if role and (person not in self.members or role == "unclear" or len(role) > 80
+                     or not _role_ok(role, Segment(0, 0, 0, "", None, person=person), self.cfg)):
+            raise Problem("That does not fit who spoke.")
+        gold.append(GoldLine(s.start, s.end, person, role,
+                             " ".join(text.split()) or s.source_text or s.text))
+        _save(sess.root / "gold.json", gold)
+        return self.key(sid)
+
+    def key_undo(self, sid: str, body: dict) -> dict:
+        """Take back the latest answer, so it is asked again."""
+        sess = self.session(sid)
+        plan, _, gold = self._key_lines(sess)
+        if not plan or not gold:
+            raise Problem("There is nothing to undo.")
+        _save(sess.root / "gold.json", gold[:-1])
+        return self.key(sid)
 
     def summarize(self, sid: str, body: dict) -> dict:
         self._opened(sid)
@@ -536,7 +646,8 @@ class _Body:
 _ACTIONS = {"answer": App.answer, "undo": App.undo, "name": App.name_clip,
             "name-undo": App.undo_name, "name-end": App.end_naming,
             "finish": App.finish, "resume": App.resume, "role": App.role,
-            "summarize": App.summarize, "recheck": App.recheck}
+            "summarize": App.summarize, "recheck": App.recheck, "key-start": App.key_start,
+            "key-answer": App.key_answer, "key-undo": App.key_undo}
 
 
 def make_server(app: App, port: int) -> ThreadingHTTPServer:
@@ -629,7 +740,7 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                         raise Problem("That is not a stretch of the recording.") from None
                     return self._send(200, app.clip(sid, a, b, "around" in q), "audio/wav")
                 fn = {"transcript": app.transcript, "naming": app.naming,
-                      "summary": app.summary}.get(what)
+                      "summary": app.summary, "key": app.key}.get(what)
                 if fn or what == "markdown":
                     with app.lock:
                         out = fn(sid) if fn else {"text": app.markdown(sid)}

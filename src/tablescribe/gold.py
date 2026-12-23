@@ -8,6 +8,7 @@ every line so a session can be stopped and resumed.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -64,6 +65,36 @@ def _ask_role(person: str, cfg: TableConfig, io: IO, keys: dict[str, Callable[[]
         if a == "3":
             return ""
         io.say("Answer 1, 2 or 3.")
+
+
+def pick_stretch(segments: list[Segment], avoid: set[int], length: float = 360.0,
+                 edge: float = 300.0) -> tuple[float, float] | None:
+    """The stretch where talk is spread most evenly over the most people, away from the
+    start and end and from lines in `avoid` (already heard, so the test would be unfair)."""
+    if not segments:
+        return None
+    segs = sorted(segments, key=lambda s: s.start)
+    last = segs[-1].end
+    if last < length + 2 * edge:
+        edge = 0.0
+    best = None
+    for first in segs:
+        a, b = first.start, first.start + length
+        if a < edge or b > last - edge + 1e-6:
+            continue
+        inside = [s for s in segs if a <= s.start < b]
+        if any(s.id in avoid for s in inside):
+            continue
+        talk: dict[str, float] = {}
+        for s in inside:
+            if s.person:
+                talk[s.person] = talk.get(s.person, 0.0) + s.end - s.start
+        total = sum(talk.values()) or 1.0
+        spread = -sum(t / total * math.log(t / total) for t in talk.values() if t > 0)
+        score = spread * min(1.0, total / (length / 2))
+        if best is None or score > best[0]:
+            best = (score, a, max(s.end for s in inside))
+    return best and (best[1], best[2])
 
 
 def label_gold(session: Session, segments: list[Segment], cfg: TableConfig, io: IO,
