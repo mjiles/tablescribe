@@ -1,0 +1,144 @@
+"""Voice library (named voiceprints) and per-segment matching."""
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import quote, unquote
+
+import numpy as np
+
+from tablescribe.models import Segment
+
+NEIGHBOUR_WINDOW = 5.0  # seconds a short segment may borrow a neighbour's voice from
+
+
+def _filename(person: str) -> str:
+    # Percent-encoding is reversible; '.' is encoded too so names never end in a dot.
+    return quote(person, safe="").replace(".", "%2E") + ".npy"
+
+
+def _unit(x: np.ndarray) -> np.ndarray:
+    x = np.asarray(x, dtype=float)
+    n = np.linalg.norm(x)
+    return x / n if n else x
+
+
+class VoiceLibrary:
+    """Embeddings per person, one stacked .npy file each under `root`."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def _path(self, person: str) -> Path:
+        return self.root / _filename(person)
+
+    def _load(self, person: str) -> np.ndarray:
+        return np.load(self._path(person))
+
+    def add(self, person: str, emb: np.ndarray) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        row = np.asarray(emb, dtype=float).reshape(1, -1)
+        if not np.all(np.isfinite(row)):
+            raise ValueError(f"refusing to store a non-finite voiceprint for {person}")
+        path = self._path(person)
+        self._save(path, np.vstack([np.load(path), row]) if path.exists() else row)
+
+    def remove(self, person: str, emb: np.ndarray) -> None:
+        """Undo an `add`: drop the latest clip equal to `emb`, if there is one."""
+        path = self._path(person)
+        if not path.exists():
+            return
+        rows = np.load(path)
+        hits = np.flatnonzero((rows == np.asarray(emb, dtype=float).reshape(1, -1)).all(axis=1))
+        if not len(hits):
+            return
+        rows = np.delete(rows, hits[-1], axis=0)
+        if len(rows):
+            self._save(path, rows)
+        else:
+            path.unlink()
+
+    @staticmethod
+    def _save(path: Path, rows: np.ndarray) -> None:
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "wb") as f:
+            np.save(f, rows)
+        tmp.replace(path)
+
+    def people(self) -> list[str]:
+        if not self.root.exists():
+            return []
+        return sorted(unquote(p.stem) for p in self.root.glob("*.npy"))
+
+    def count(self, person: str) -> int:
+        return len(self._load(person)) if self._path(person).exists() else 0
+
+    def scores(self, emb: np.ndarray) -> list[tuple[str, float]]:
+        """Cosine score against each person's normalised mean, best first.
+
+        Non-finite scores (a NaN voiceprint) are dropped: that voice is unknown."""
+        q = _unit(emb)
+        out = [(p, float(_unit(self._load(p).mean(axis=0)) @ q)) for p in self.people()]
+        return sorted(((p, s) for p, s in out if np.isfinite(s)), key=lambda t: -t[1])
+
+    def match(
+        self, emb: np.ndarray, threshold: float, margin: float
+    ) -> tuple[str | None, float, str | None]:
+        """(best person or None if below threshold, best score, runner-up name).
+
+        `margin` is applied by apply_matches (it flags close calls); here a
+        close call still returns the best person.
+        """
+        ranked = self.scores(emb)
+        if not ranked:
+            return None, 0.0, None
+        best, score = ranked[0]
+        runner = ranked[1][0] if len(ranked) > 1 else None
+        return (best if score >= threshold else None), score, runner
+
+
+def _gap(a: Segment, b: Segment) -> float:
+    return max(0.0, max(a.start, b.start) - min(a.end, b.end))
+
+
+def apply_matches(
+    segments: list[Segment],
+    seg_embs: dict[int, np.ndarray],
+    lib: VoiceLibrary,
+    threshold: float = 0.30,
+    margin: float = 0.05,
+) -> list[Segment]:
+    """Label each segment from its own voiceprint, ignoring cluster identity."""
+    confident: list[Segment] = []
+    short: list[Segment] = []
+    for s in segments:
+        if s.confirmed:  # a human heard this one; never relabel it
+            continue
+        s.flags = [f for f in s.flags if f not in ("unknown-voice", "inferred-short")
+                   and not f.startswith("unclear:")]
+        emb = seg_embs.get(s.id)
+        if emb is None:
+            short.append(s)
+            continue
+        ranked = lib.scores(emb)
+        if not ranked or ranked[0][1] < threshold:
+            s.person, s.person_score = None, ranked[0][1] if ranked else None
+            s.flags.append("unknown-voice")
+            continue
+        (best, score) = ranked[0]
+        s.person, s.person_score = best, score
+        if len(ranked) > 1 and score - ranked[1][1] < margin:
+            s.flags.append(f"unclear:{best}|{ranked[1][0]}")
+        else:
+            confident.append(s)
+    for s in short:
+        near = [c for c in confident
+                if c.cluster is not None and c.cluster == s.cluster
+                and _gap(s, c) <= NEIGHBOUR_WINDOW]
+        if near:
+            n = min(near, key=lambda c: _gap(s, c))
+            s.person, s.person_score = n.person, None
+            s.flags.append("inferred-short")
+        else:
+            s.person, s.person_score = None, None
+            s.flags.append("unknown-voice")
+    return segments

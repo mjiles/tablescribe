@@ -1,0 +1,429 @@
+"""The `tablescribe` command line: run, name, review, finish, batch, glossary, gold, eval."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import typer
+
+from tablescribe.archive import Session
+from tablescribe.audio import play
+from tablescribe.config import TableConfig, load_table_config, save_glossary
+from tablescribe.evaluate import load_gold, score
+from tablescribe.gold import label_gold
+from tablescribe.glossary import import_vault_names
+from tablescribe.models import load_segments, save_json
+from tablescribe.naming import name_voices
+from tablescribe.pipeline import (Settings, default_models, finish_session,
+                                  load_embeddings, readiness, run_session)
+from tablescribe.review import review as run_review
+from tablescribe.roles import ClaudeCodeRunner, claude_available
+from tablescribe.voices import VoiceLibrary
+
+# Never show locals in tracebacks: they can hold the HF token.
+app = typer.Typer(add_completion=False, no_args_is_help=True,
+                  pretty_exceptions_show_locals=False,
+                  help="Label tabletop-session recordings by person and role, locally.")
+glossary_app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False, help="Glossary of table names.")
+app.add_typer(glossary_app, name="glossary")
+
+DataOpt = typer.Option(Path("data"), "--data", help="Data folder (sessions/ and voices/).")
+TableOpt = typer.Option(Path("table.toml"), "--table", help="Table config file.")
+
+
+class MissingToken(Exception):
+    pass
+
+
+class CliError(Exception):
+    pass
+
+
+def hf_token() -> str:
+    """The Hugging Face token comes from the environment only; it is never printed."""
+    tok = os.environ.get("HF_TOKEN")
+    if not tok:
+        raise MissingToken("The speaker models need a Hugging Face token. "
+                           "Set the HF_TOKEN environment variable and try again.")
+    return tok
+
+
+class ConsoleIO:
+    def ask(self, prompt: str) -> str:
+        try:
+            return input(prompt)
+        except EOFError:
+            return "q"
+
+    def say(self, text: str) -> None:
+        typer.echo(text)
+
+    def discard_typed(self) -> None:
+        """Drop keys pressed while nothing was being asked (Windows console only),
+        so impatient Enters don't answer the next question."""
+        try:
+            import msvcrt
+        except ImportError:
+            return
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+
+
+class _Lazy:
+    """Stands in for a model that is only built (and the token only read) on first use."""
+
+    def __init__(self, factory: Callable[[], object]):
+        self._factory, self._obj = factory, None
+
+    def __getattr__(self, name):
+        if self._obj is None:
+            self._obj = self._factory()
+        return getattr(self._obj, name)
+
+
+def default_deps(cfg: TableConfig):
+    """(transcriber, diarizer, embedder, runner, player, embed, io); nothing heavy loads yet."""
+    models: dict[str, tuple] = {}
+
+    def get(i: int):
+        if "m" not in models:
+            models["m"] = default_models(cfg, hf_token())
+        return models["m"][i]
+
+    transcriber = _Lazy(lambda: get(0))
+    diarizer = _Lazy(lambda: get(1))
+    embedder = _Lazy(lambda: get(2))
+
+    def embed(samples, sr):
+        return get(2).embed_samples(samples, sr)
+
+    runner = ClaudeCodeRunner() if claude_available() else None
+    return transcriber, diarizer, embedder, runner, play, embed, ConsoleIO()
+
+
+def build_deps(cfg: TableConfig):
+    """Hook: tests replace this with fakes."""
+    return default_deps(cfg)
+
+
+@dataclass
+class Ctx:
+    data: Path
+    cfg: TableConfig
+    lib: VoiceLibrary
+
+    def session(self, sid: str) -> Session:
+        if not _SAFE_ID.fullmatch(sid) or ".." in sid:
+            raise CliError(f"Invalid session id '{sid}': use letters, digits, '.', '_' or '-' "
+                           "only (no slashes or '..').")
+        return Session(self.data / "sessions" / sid)
+
+
+def _ctx(data: Path, table: Path) -> Ctx:
+    if not Path(table).exists():
+        raise CliError(f"Table file not found: {table} (copy table.example.toml and edit it).")
+    return Ctx(Path(data), load_table_config(table), VoiceLibrary(Path(data) / "voices"))
+
+
+def _existing(ctx: Ctx, sid: str, stage: str = "matched") -> Session:
+    sess = ctx.session(sid)
+    if not sess.done(stage):
+        raise CliError(f"Session '{sid}' has no {stage} data under {sess.root}. "
+                       f"Run `tablescribe run <file> --session {sid}` first.")
+    return sess
+
+
+def _warn_if_stale(sess: Session, sid: str) -> None:
+    """labeled.json predates matched.json (a re-run or new names since finish)."""
+    if (sess.labeled_json.exists() and sess.matched.exists()
+            and sess.labeled_json.stat().st_mtime < sess.matched.stat().st_mtime):
+        typer.echo("Warning: labeled.json is older than matched.json, so it misses the "
+                   f"latest run or naming. Refresh it with: tablescribe finish {sid}")
+
+
+def _guard(fn):
+    """Turn expected failures into a short message and an exit code, not a traceback."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except MissingToken as e:
+            typer.echo(str(e))
+            raise typer.Exit(2)
+        except CliError as e:
+            typer.echo(str(e))
+            raise typer.Exit(1)
+    return wrapper
+
+
+# ---- session ids -----------------------------------------------------------
+
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_SESSION_NO = re.compile(r"session[\s_-]*(\d+)", re.I)
+_PART = re.compile(r"(?:(?<![a-z0-9])(?:part|pt|p)[\s_-]*(\d+)(?![a-z0-9])|\((\d+)\))", re.I)
+
+
+def session_id_for(filename: str) -> str:
+    """'Session 4.m4a' -> s04; 'Session 13 Part 2' -> s13-p2; else a slug of the stem."""
+    stem = Path(filename).stem
+    m = _SESSION_NO.search(stem)
+    if m:
+        sid = f"s{int(m.group(1)):02d}"
+        p = _PART.search(stem[m.end():])
+        if p:
+            sid += f"-p{int(p.group(1) or p.group(2))}"
+        return sid
+    return re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-") or "session"
+
+
+# ---- commands --------------------------------------------------------------
+
+_STAGE_FILES = ["audio.wav", "audio.tmp.wav", "words.json", "diarization.json",
+                "segments.json", "embeddings.npz", "matched.json"]
+
+
+def _reset(sess: Session) -> None:
+    """--force: redo the heavy stages. Review answers (labeled.json, review.json) stay."""
+    for name in _STAGE_FILES:
+        (sess.root / name).unlink(missing_ok=True)
+    for folder in (sess.chunks, sess.diar_chunks, sess.embed_parts):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _next_steps(sid: str, ready: bool, res, can_roles: bool) -> None:
+    if not ready:
+        why = []
+        if res.missing_voices:
+            why.append("not enough named clips for " + ", ".join(res.missing_voices))
+        if res.unknown_share > 0:
+            why.append(f"{res.unknown_share:.0%} of the speech is still unknown")
+        typer.echo("Next: name the voices (" + "; ".join(why) + ").")
+        typer.echo(f"  tablescribe name {sid}")
+
+
+def _process(m4a: Path, sid: str, ctx: Ctx, force: bool) -> None:
+    t, d, e, runner, *_ = build_deps(ctx.cfg)
+    sess = ctx.session(sid)
+    if force:
+        _reset(sess)
+    res = run_session(m4a, sess, ctx.cfg, ctx.lib, t, d, e, Settings())
+    typer.echo(f"[{sid}] matched; unknown share {res.unknown_share:.0%}.")
+    if not res.ready_for_roles:
+        _next_steps(sid, False, res, runner is not None)
+    elif runner is None:
+        typer.echo(f"[{sid}] Claude Code is not available, so no roles. "
+                   f"For person labels only: tablescribe finish {sid}")
+    else:
+        finish_session(sess, ctx.cfg, ctx.lib, runner)
+        typer.echo(f"[{sid}] done: {sess.labeled_md}")
+        typer.echo(f"  Check flagged moments: tablescribe review {sid}")
+
+
+@app.command()
+@_guard
+def run(m4a: Path, session: str = typer.Option(..., "--session", help="Session id, e.g. s04"),
+        force: bool = typer.Option(False, "--force", help="Redo the heavy stages."),
+        data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Transcribe and label one recording; continues to `finish` when all voices are known."""
+    if not Path(m4a).exists():
+        raise CliError(f"Recording not found: {m4a}")
+    _process(Path(m4a), session, _ctx(data, table), force)
+
+
+@app.command()
+@_guard
+def name(session: str,
+         clips: int = typer.Option(0, "--clips", min=0,
+                                   help="Offer at least this many clips, even if every voice "
+                                        "already has enough (a spot check)."),
+         data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Name unknown voices by ear; the library learns them."""
+    ctx = _ctx(data, table)
+    sess = _existing(ctx, session)
+    _, _, _, _, player, _, io = build_deps(ctx.cfg)
+    segments = load_segments(sess.matched)
+    exclude: set[int] = set()
+    gold_file = sess.root / "gold.json"
+    if gold_file.exists():
+        # Never learn from lines in the answer key, or `eval` would score itself.
+        spans = [(g.start, g.end) for g in load_gold(gold_file)]
+        exclude = {s.id for s in segments if any(min(s.end, b) > max(s.start, a)
+                                                 for a, b in spans)}
+        typer.echo(f"Skipping {len(exclude)} line(s) in this session's answer key (gold.json).")
+    n = name_voices(segments, load_embeddings(sess), sess.audio, ctx.lib, ctx.cfg, io, player,
+                    exclude=exclude, min_clips=clips, max_clips=max(40, clips))
+    save_json(sess.matched, segments)
+    res = readiness(segments, ctx.cfg, ctx.lib, Settings())
+    typer.echo(f"Named {n} clip(s).")
+    if res.ready_for_roles:
+        typer.echo(f"Ready. Next: tablescribe finish {session}")
+    else:
+        _next_steps(session, False, res, True)
+
+
+@app.command()
+@_guard
+def finish(session: str, anyway: bool = typer.Option(False, "--anyway", help="Continue even if voices are missing."),
+           data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Add roles and write labeled.json / labeled.md."""
+    ctx = _ctx(data, table)
+    sess = _existing(ctx, session)
+    res = readiness(load_segments(sess.matched), ctx.cfg, ctx.lib, Settings())
+    if not res.ready_for_roles:
+        what = []
+        if res.missing_voices:
+            what.append("too few named clips for " + ", ".join(res.missing_voices))
+        what.append(f"{res.unknown_share:.0%} of the speech is unknown")
+        typer.echo("Warning: voices are not ready: " + "; ".join(what) + ".")
+        if not anyway:
+            typer.echo(f"Run `tablescribe name {session}` first, or pass --anyway.")
+            raise typer.Exit(1)
+    _, _, _, runner, *_ = build_deps(ctx.cfg)
+    if runner is None:
+        typer.echo("Claude Code not found: writing person labels only (no roles).")
+    out = finish_session(sess, ctx.cfg, ctx.lib, runner)
+    typer.echo(f"Wrote {out}")
+
+
+@app.command()
+@_guard
+def review(session: str, pad: float = typer.Option(3.0, "--pad", help="Seconds each side when you ask for more context (c)."),
+           data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Listen to flagged moments and correct who spoke and what was said."""
+    ctx = _ctx(data, table)
+    sess = ctx.session(session)
+    src = sess.labeled_json if sess.done("labeled") else sess.matched
+    if not src.exists():
+        raise CliError(f"Session '{session}' has nothing to review yet.")
+    _warn_if_stale(sess, session)
+    _, _, _, _, player, embed, io = build_deps(ctx.cfg)
+    result = run_review(sess, load_segments(src), ctx.lib, io, player, embed,
+                        pad_s=pad, cfg=ctx.cfg)
+    typer.echo(f"Review: {result.done} done, {result.remaining} remaining.")
+
+
+@app.command()
+@_guard
+def batch(folder: Path, pattern: str = typer.Option("*.m4a", "--pattern"),
+          force: bool = typer.Option(False, "--force"),
+          data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Run every matching recording in date order; carry on past failures."""
+    ctx = _ctx(data, table)
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise CliError(f"Not a folder: {folder}")
+    files = sorted((p for p in folder.glob(pattern) if p.is_file()),
+                   key=lambda p: (p.stat().st_mtime, p.name))
+    if not files:
+        raise CliError(f"No files matching {pattern} in {folder}")
+    done: list[str] = []
+    failed: list[tuple[str, str]] = []
+    seen: dict[str, str] = {}
+    for f in files:
+        sid = session_id_for(f.name)
+        typer.echo(f"== {sid}: {f.name}")
+        if sid in seen:
+            failed.append((sid, f"{f.name} maps to the same session id as {seen[sid]}"))
+            continue
+        seen[sid] = f.name
+        try:
+            _process(f, sid, ctx, force)
+            done.append(sid)
+        except MissingToken:
+            raise
+        except Exception as e:  # one bad file must not stop the rest
+            failed.append((sid, f"{type(e).__name__}: {e}"))
+            typer.echo(f"[{sid}] failed: {e}")
+    typer.echo(f"\nSummary: {len(done)} done, {len(failed)} failed.")
+    for sid, why in failed:
+        typer.echo(f"  FAILED {sid}: {why}")
+    if failed:
+        raise typer.Exit(1)
+
+
+@glossary_app.command("import")
+@_guard
+def glossary_import(vault: Path, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Add note names from an Obsidian vault to table.toml's glossary."""
+    if not Path(vault).is_dir():
+        raise CliError(f"Not a folder: {vault}")
+    cfg = _ctx(data, table).cfg
+    names = import_vault_names(Path(vault))
+    merged = sorted(set(cfg.glossary) | set(names))
+    save_glossary(table, merged)
+    typer.echo(f"Glossary now has {len(merged)} names ({len(merged) - len(cfg.glossary)} new).")
+
+
+def _seconds(text: str) -> float:
+    """'12:30' (minutes:seconds) or '12.5' (minutes) -> seconds."""
+    try:
+        if ":" in text:
+            m, s = text.split(":", 1)
+            mins, secs = int(m), float(s)
+            if not 0 <= secs < 60:
+                raise ValueError
+        else:
+            mins, secs = float(text), 0.0
+    except ValueError:
+        raise CliError(f"Not a time: {text!r}. Use minutes:seconds (12:30) or minutes (12.5).") from None
+    if mins < 0:
+        raise CliError(f"Not a time: {text!r}. Times can't be negative.")
+    return mins * 60 + secs
+
+
+@app.command()
+@_guard
+def gold(session: str,
+         start: str = typer.Option(..., "--from", help="Start, minutes:seconds or minutes."),
+         end: str = typer.Option(..., "--to", help="End, minutes:seconds or minutes."),
+         out: Path = typer.Option(None, "--out", help="Gold file (default: the session's gold.json)."),
+         data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Label every line in a stretch by ear, blind, as an answer key for `eval`."""
+    a, b = _seconds(start), _seconds(end)
+    if b <= a:
+        raise CliError("The end time must be after the start time.")
+    ctx = _ctx(data, table)
+    sess = ctx.session(session)
+    src = sess.labeled_json if sess.labeled_json.exists() else sess.matched
+    if not src.exists():
+        raise CliError(f"Session '{session}' has no transcript yet.")
+    out = Path(out) if out else sess.root / "gold.json"
+    _, _, _, _, player, _, io = build_deps(ctx.cfg)
+    n = label_gold(sess, load_segments(src), ctx.cfg, io, player, a, b, out)
+    typer.echo(f"Gold: {n} line{'s' if n != 1 else ''} labeled this time, saved to {out}")
+    typer.echo(f"  Score it: tablescribe eval {session} --gold {out}")
+
+
+@app.command("eval")
+@_guard
+def eval_(session: str, gold: Path = typer.Option(..., "--gold", help="Gold lines JSON."),
+          data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Score a session against hand-labeled gold lines (prints numbers only)."""
+    ctx = _ctx(data, table)
+    sess = ctx.session(session)
+    src = sess.labeled_json if sess.labeled_json.exists() else sess.matched
+    if not src.exists():
+        raise CliError(f"Session '{session}' has no labeled or matched data under {sess.root}.")
+    _warn_if_stale(sess, session)
+    if not Path(gold).is_file():
+        raise CliError(f"Gold file not found: {gold}")
+    try:
+        gold_lines = load_gold(gold)
+    except (ValueError, TypeError, KeyError) as e:
+        raise CliError(f"Gold file is not valid: {type(e).__name__}") from None
+    m = score(load_segments(src), gold_lines, ctx.cfg.glossary)
+    typer.echo(f"Person accuracy: {m.person_accuracy:.0%}")
+    typer.echo(f"Role accuracy:   {m.role_accuracy:.0%}")
+    typer.echo(f"Wrong rate:      {m.wrong_rate:.0%}")
+    typer.echo(f"Unclear rate:    {m.unclear_rate:.0%}")
+    typer.echo(f"Name fixes:      {m.name_fixes}")
+
+
+if __name__ == "__main__":
+    app()

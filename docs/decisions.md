@@ -1,0 +1,59 @@
+# Decisions
+
+Why tablescribe is built the way it is. Names in examples are invented.
+
+## The problem
+
+A one-phone recording of an in-person tabletop session gives you words but not speakers. Seven people share one microphone, talk over each other, and the DM switches between narration and several NPCs. A transcript without "who said that, and as whom" is hard to use for session notes.
+
+## Approaches considered
+
+**A. Everything local on the laptop, free and open source (chosen).** Friends' voices stay on the machine, there is no cost per hour, and nothing is uploaded.
+
+**B. A cloud speech API with speaker labels.** Not chosen: it uploads friends' voices to a third party and costs money for every hour of audio.
+
+**C. One microphone per person, or multi-track recording.** Not chosen: it changes how the table plays and needs extra gear and setup each session.
+
+**D. Label by hand, helped by an LLM reading the text only.** Not chosen: it does not fix the core problem. The text alone cannot tell you who spoke.
+
+## Spike results
+
+Hardware: Intel Core Ultra 7 155U laptop, CPU only, int8. Test input: a 20-minute excerpt with 7 people at the table.
+
+Speech-to-text, 20 minutes of audio:
+
+| Model | Time | Memory |
+|---|---|---|
+| small | 316 s | 1.4 GB |
+| medium | 1020 s | 1.8 GB |
+| large-v3-turbo | 772 s | 2.0 GB |
+
+large-v3-turbo was chosen: about 2.6 hours for a 4-hour session. Speaker separation took 1297 to 1364 s per 20 minutes (about 4.3 to 4.5 hours per 4 hours) at 2.1 to 2.4 GB of memory. It is the bottleneck. A 4-hour session totals about 7 hours, an overnight job. That is why every stage saves its result and resumes after an interruption.
+
+The separation model found only 4 or 5 groups for 7 people, and 231 of 500 turns were under 1 second. Listening confirmed that voices were merged.
+
+Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two people, 1 skipped). Matching each segment's voiceprint to the closest voice I had named was right on 32 of 35 (91%). Among confident calls (threshold 0.30, margin 0.05), 31 of 31 were right, and 3 clips would be left "unknown". The model's own groups mixed people: one group held 2 people, another held 4. Also, 25% of clips that looked like one voice were really two people, so overlap is under-detected.
+
+## Design decisions
+
+**Match each segment against voices the user names, and do not trust the model's groups.** The groups merged people. Per-segment matching against named voices was right on every confident call. A voice that matches nobody (a guest) stays `unknown` instead of snapping to the nearest friend.
+
+**Two stages.** `run` transcribes and matches. The user then names voices by ear until every table member has at least 5 named clips and unknown speech is 20% or less. Only then does `finish` add roles. This keeps the expensive step from being thrown away on a bad voice library, and it means the first session teaches the voices for all later ones.
+
+**Roles from Claude Code on text only.** Narration, NPC, PC and out-of-character labels come from a headless Claude Code call. It sees transcript text, never audio, runs with tools disabled and no MCP or slash commands, and uses an empty temporary folder as its working directory so it cannot read the project. It never decides who the DM is (that comes from `table.toml`), never changes the person label, and keeps the original wording except for fixes to glossary names. If its reply is malformed, lines are marked `[unclear role]` and the transcript stays intact. Without Claude Code installed the tool writes person labels only.
+
+**Listen-and-correct review.** Only the flagged line plays, so an answer is about that line and not its neighbors; `c` replays it with 3 seconds of context on each side (adjustable). There is one question per line however many flags it has, `r` replays at any question, and `b` goes back. Corrections teach the voice library, but only from lines of at least 1 second with a usable voiceprint; a correction that changes the speaker clears the old role so `finish` assigns a new one. `g` marks a guest (not at the table): the line shows as `Guest`, teaches nothing and is not asked again. Stopping partway saves the answers so far. After `run --force`, an answer is carried over only to the same line (same transcribed words, overlapping time).
+
+**Chunked, resumable speaker separation.** Separation runs on 15-minute chunks with 5 seconds of overlap, and each finished chunk is saved, so an interrupted overnight run loses at most one chunk and memory stays bounded by the chunk. The model's cluster labels are prefixed with the chunk number because they mean nothing across chunks; identities come from voiceprints, and clusters only mark crosstalk and let a very short line borrow a nearby voice. Segments are capped at 10 seconds so one merged cluster cannot make a long line that blends several people.
+
+**No telemetry.** pyannote 4.x sends usage metrics to its own server by default. tablescribe turns that off (`PYANNOTE_METRICS_ENABLED=false`, plus `HF_HUB_DISABLE_TELEMETRY=1`) before the models load.
+
+**Glossary prompt.** whisper keeps only the last ~223 tokens of its prompt, so the glossary prompt starts with the player characters' names and stops at 150 words. The role pass may swap a word for a glossary name only when the two are spelled alike.
+
+**Uncertainty is shown, never guessed.** Unknown voices stay `Unknown voice`. Overlap is `[crosstalk]`. A close call between two people is `[unclear: A or B]`.
+
+**Players do nothing.** The only human input is the person running the tool naming voices and reviewing flags.
+
+## Known limit
+
+The speaker-separation model itself is not retrained. tablescribe works around its mistakes (per-segment matching, review by ear) but does not fix them. Overlapping speech in particular is under-detected, which is why flagged moments are checked by ear.

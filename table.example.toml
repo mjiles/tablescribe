@@ -1,0 +1,11 @@
+# Copy to table.toml (ignored by git) and fill in your own table.
+# Names below are invented.
+dm = "Dana"
+glossary = ["Grimsby", "Thistle", "Brindle", "Corvin", "Maren", "Ashenvale"]
+
+# person = character
+[players]
+Robin = "Thistle"
+Sam = "Brindle"
+Alex = "Corvin"
+Jo = "Maren"

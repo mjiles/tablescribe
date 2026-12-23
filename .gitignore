@@ -1,0 +1,14 @@
+# Private: real names, audio, voices, transcripts
+private/
+data/
+table.toml
+*.m4a
+*.wav
+*.mp3
+*.npy
+*.npz
+# Tooling
+.venv/
+__pycache__/
+.pytest_cache/
+.superpowers/

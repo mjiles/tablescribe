@@ -1,0 +1,129 @@
+# tablescribe
+
+A local command-line tool that turns a one-phone recording of an in-person tabletop RPG session into a transcript labeled by person and role, with flags where it is not sure.
+
+Everything runs on a CPU-only Windows laptop. Audio never leaves the machine.
+
+## The problem
+
+I record our sessions on one phone placed on the table. Speech-to-text gives me the words, but not who said them. Seven people share one microphone, they talk over each other, and the DM switches between narration and several NPCs. Session notes need to know whether the line was "Dana as Grimsby" or "Robin as Thistle", and a plain transcript cannot say.
+
+## Who it is for
+
+Someone who records their own table with a phone, has a few recorded sessions, and is willing to spend about an hour teaching the tool the voices at the table. Players do nothing. The person running the tool names voices and reviews flagged moments.
+
+## What you get
+
+A `labeled.md` file like this (invented names):
+
+```
+[00:12:03] Dana — narration: The door groans open onto a flooded cellar.
+[00:12:09] Robin — Thistle: I hold the lantern higher.
+[00:12:14] Dana — as Grimsby: Mind the third step. It bites.
+[00:12:17] Sam — out of character: Wait, is that a real rule?
+[00:12:20] [crosstalk] Hold on, I want to-- no, I go first
+[00:12:25] Unknown voice: We could always go back.
+```
+
+Also `labeled.json` with the same data. Uncertainty is shown, never guessed: `Unknown voice`, `[crosstalk]`, `[unclear: Robin or Sam]`, `[unclear role]`.
+
+## How it works
+
+1. Convert the recording to WAV.
+2. Transcribe with faster-whisper (large-v3-turbo, CPU, int8), in chunks that resume after interruption.
+3. Find speech turns and overlap with pyannote (`speaker-diarization-community-1`), in 15-minute chunks that resume after interruption.
+4. Build a voiceprint for each segment (segments are at most 10 seconds long) and match it to voices you have named. Segments that match nobody stay `unknown`. Voiceprints are saved in batches, so this step resumes too.
+5. You name voices by ear until every table member has at least 5 clips and unknown speech is 20% or less.
+6. Add roles (narration, NPC, PC, out of character) with Claude Code in headless mode. It sees text only, with tools disabled and an empty working directory. Without Claude Code you get person labels only.
+7. Review flagged moments by ear, one question per line. Corrections teach the voice library (only from lines of at least 1 second). Answer `g` for someone not at the table: the line shows as `Guest` and teaches nothing.
+
+Why matching per segment instead of trusting the model's speaker groups: see [docs/decisions.md](docs/decisions.md). In short, the groups merged different people.
+
+## Privacy
+
+- Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
+- The only thing that leaves the machine is transcript text, sent to Claude Code, and only in the role step. Skip it by not installing Claude Code.
+- The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
+- Models are downloaded from Hugging Face, once.
+- Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.
+
+## Setup
+
+Requirements: Windows, Python 3.12, [uv](https://docs.astral.sh/uv/). Built for a laptop with about 16 GB of RAM; measured peak was about 2.4 GB per stage.
+
+1. On huggingface.co, open `huggingface.co/pyannote/speaker-diarization-community-1`, accept the terms, and create a token with read access. The first run downloads the models once.
+2. Set the token in your shell:
+
+```
+$env:HF_TOKEN = "your token"
+```
+
+3. Create the environment outside the repo, because Windows native libraries can fail on long paths. Set `UV_PROJECT_ENVIRONMENT` in every shell, or once as a user environment variable. Without it, uv creates a second `.venv` inside the repo.
+
+```
+$env:UV_PROJECT_ENVIRONMENT = "C:/tsvenv"
+uv sync
+```
+
+(`av<17` is pinned in `pyproject.toml` for compatibility.)
+
+4. Copy the example table file and fill in your own table:
+
+```
+copy table.example.toml table.toml
+```
+
+`table.toml` sets the DM, each player and their character, and a glossary of names (places, NPCs) that the role step may use to fix misspellings. `tablescribe glossary import <vault>` adds note names from an Obsidian vault.
+
+## Commands
+
+`tablescribe` is not on your PATH by default. Either activate the environment once per shell (`C:\tsvenv\Scripts\Activate.ps1`) and use the commands below as written, or put `uv run` in front of each (for example `uv run tablescribe name s04`).
+
+```
+tablescribe run "Session 4.m4a" --session s04   # transcribe and match; continues to finish when voices are known
+tablescribe name s04                            # name unknown voices by ear
+tablescribe name s04 --clips 10                 # spot check: offer 10 clips even if every voice has enough
+tablescribe finish s04                          # add roles, write labeled.md and labeled.json (--anyway continues even if voices are missing)
+tablescribe review s04                          # listen to flagged moments and correct them
+tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)
+tablescribe gold s04 --from 12:00 --to 18:00   # label a stretch by ear, blind, as an answer key
+tablescribe eval s04 --gold data/sessions/s04/gold.json  # score against it
+tablescribe glossary import path/to/vault       # add note names to the glossary
+```
+
+Output goes under `data/sessions/<id>/`. Every stage saves its result, so rerunning a command after an interruption picks up where it stopped. `--force` redoes the heavy stages and keeps your review answers on the lines they belong to; a line whose words changed in the redo loses its old answer rather than passing it to a different line.
+
+## Speed
+
+Measured on an Intel Core Ultra 7 155U laptop, CPU only, 20-minute excerpt, 7 people:
+
+| Stage | Time per 20 min | Memory |
+|---|---|---|
+| Speech-to-text, large-v3-turbo | 772 s | 2.0 GB |
+| Speaker separation | 1297 to 1364 s | 2.1 to 2.4 GB |
+
+About 7 hours for a 4-hour session, so it is an overnight job. Speaker separation is the bottleneck.
+
+## Results
+
+Spike (48 clips labeled by ear from a 20-minute excerpt): matching each segment to the closest named voice was right on 32 of 35 single-speaker clips (91%). Among the 31 confident calls, all 31 were right; the other 4 were left unknown or unclear for review. The separation model's own groups mixed people, which is why the tool does not use them.
+
+First real session (85 minutes, scored on a 6-minute stretch labeled blind by ear): when the tool names a speaker it is right 86% of the time, and it names someone wrongly on 8% of lines. It leaves 46% of lines unclear, mostly where it hears people talking over each other. Role accuracy is 58%. On the same session, a summary written from the labeled transcript made no wrong "who did this" claims where the plain one made one, and its questions pointed to specific lines to check. Details and the breakdown: [docs/evaluation.md](docs/evaluation.md).
+
+## Limits
+
+- The speaker-separation model is not retrained. The tool works around its mistakes but does not fix them.
+- Overlapping speech is under-detected: 25% of clips that looked like one voice in the spike were two people. Flagged moments are for checking by ear.
+- Short interjections (under 1 second) are the hardest to attribute.
+- Roles come from text, so they can be wrong on lines with no context. The role step never decides who the DM is.
+- Windows and CPU only. Other setups are untested.
+- It needs a first session of hands-on voice naming before the output is useful.
+
+## More
+
+- [docs/decisions.md](docs/decisions.md): approaches considered, spike results, design decisions.
+- [docs/evaluation.md](docs/evaluation.md): how accuracy is measured, and the first results.
+
+## License
+
+[MIT](LICENSE)
