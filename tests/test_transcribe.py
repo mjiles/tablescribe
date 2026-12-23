@@ -67,7 +67,7 @@ def test_last_chunk_is_clamped_to_duration(tmp_path):
 
 
 def test_glossary_prompt():
-    assert glossary_prompt(["Aria", "Bram"]) == "Aria, Bram"
+    assert glossary_prompt(["Aria", "Colm"]) == "Aria, Colm"
     assert glossary_prompt([]) is None
 
 

@@ -79,6 +79,14 @@ copy table.example.toml table.toml
 
 `tablescribe` is not on your PATH by default. Either activate the environment once per shell (`C:\tsvenv\Scripts\Activate.ps1`) and use the commands below as written, or put `uv run` in front of each (for example `uv run tablescribe name s04`).
 
+The quickest way in is the browser page. It runs only on your computer: read a transcript, click a line to hear it, click who spoke. You can also add recordings and name voices there.
+
+```
+tablescribe ui
+```
+
+Everything the page does, and a few things it does not, are also commands:
+
 ```
 tablescribe run "Session 4.m4a" --session s04   # transcribe and match; continues to finish when voices are known
 tablescribe name s04                            # name unknown voices by ear
@@ -122,6 +130,7 @@ First real session (85 minutes, scored on a 6-minute stretch labeled blind by ea
 ## More
 
 - [docs/decisions.md](docs/decisions.md): approaches considered, spike results, design decisions.
+- [docs/ui.md](docs/ui.md): the browser page, and what it would need before other people could use it.
 - [docs/evaluation.md](docs/evaluation.md): how accuracy is measured, and the first results.
 
 ## License

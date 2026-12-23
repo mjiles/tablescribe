@@ -13,7 +13,7 @@ import typer
 from tablescribe.archive import Session
 from tablescribe.audio import play
 from tablescribe.config import TableConfig, load_table_config, save_glossary
-from tablescribe.evaluate import load_gold, score
+from tablescribe.evaluate import answer_key_ids, load_gold, score
 from tablescribe.gold import label_gold
 from tablescribe.glossary import import_vault_names
 from tablescribe.models import load_segments, save_json
@@ -248,13 +248,8 @@ def name(session: str,
     sess = _existing(ctx, session)
     _, _, _, _, player, _, io = build_deps(ctx.cfg)
     segments = load_segments(sess.matched)
-    exclude: set[int] = set()
-    gold_file = sess.root / "gold.json"
-    if gold_file.exists():
-        # Never learn from lines in the answer key, or `eval` would score itself.
-        spans = [(g.start, g.end) for g in load_gold(gold_file)]
-        exclude = {s.id for s in segments if any(min(s.end, b) > max(s.start, a)
-                                                 for a, b in spans)}
+    exclude = answer_key_ids(sess.root, segments)
+    if exclude:
         typer.echo(f"Skipping {len(exclude)} line(s) in this session's answer key (gold.json).")
     n = name_voices(segments, load_embeddings(sess), sess.audio, ctx.lib, ctx.cfg, io, player,
                     exclude=exclude, min_clips=clips, max_clips=max(40, clips))
@@ -306,6 +301,22 @@ def review(session: str, pad: float = typer.Option(3.0, "--pad", help="Seconds e
     result = run_review(sess, load_segments(src), ctx.lib, io, player, embed,
                         pad_s=pad, cfg=ctx.cfg)
     typer.echo(f"Review: {result.done} done, {result.remaining} remaining.")
+
+
+@app.command()
+@_guard
+def ui(port: int = typer.Option(8733, "--port", help="Port on this computer."),
+       browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the page."),
+       data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Open the browser page: read, listen, correct, add recordings."""
+    from tablescribe.ui import serve
+
+    ctx = _ctx(data, table)
+    try:
+        serve(ctx.data, Path(table), ctx.cfg, ctx.lib, port, browser, typer.echo)
+    except OSError:
+        raise CliError(f"Port {port} is in use. The page may already be open at "
+                       f"http://127.0.0.1:{port}/ (or pick another with --port).") from None
 
 
 @app.command()

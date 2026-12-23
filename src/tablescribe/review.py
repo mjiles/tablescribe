@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Callable
 
 import numpy as np
@@ -42,6 +42,9 @@ class _Answer:
     before: Segment
     entry: dict
     taught: tuple[str, np.ndarray] | None = None
+    # From an earlier sitting's answer to this line, put back if this one is undone:
+    replaced: list[dict] = field(default_factory=list)
+    untaught: tuple[str, np.ndarray] | None = None
 
 
 def ask_or_replay(io: IO, prompt: str, keys: dict[str, Callable[[], None]]) -> str:
@@ -112,6 +115,76 @@ def _teach(session: Session, seg: Segment, person: str, lib: VoiceLibrary,
     return vec
 
 
+class Reviewer:
+    """Saves answers and can undo them: the rules shared by the console review and
+    the browser page.
+
+    `teach(seg, person)` adds the line's voiceprint to the library and returns it,
+    or None if it was not usable. `stored(seg)` is the voiceprint such a line would
+    have taught in an earlier sitting; it is taken back when the answer changes."""
+
+    def __init__(self, session: Session, segments: list[Segment], lib: VoiceLibrary,
+                 teach: Callable[[Segment, str], np.ndarray | None],
+                 stored: Callable[[Segment], np.ndarray | None] = lambda seg: None):
+        self.session, self.segments, self.lib = session, segments, lib
+        self.teach, self.stored = teach, stored
+        self.entries: list[dict] = (json.loads(session.review.read_text(encoding="utf-8"))
+                                    if session.review.exists() else [])
+        self.answers: dict[int, _Answer] = {}  # by segment id, this sitting only
+
+    def _revert(self, seg: Segment) -> bool:
+        old = self.answers.pop(seg.id, None)
+        if old is None:
+            return False
+        vars(seg).update(vars(old.before))
+        self.entries[:] = [e for e in self.entries if e is not old.entry] + old.replaced
+        if old.taught:
+            self.lib.remove(*old.taught)
+        if old.untaught:
+            self.lib.add(*old.untaught)
+        return True
+
+    def undo(self, seg: Segment) -> bool:
+        """Put a line back as it was before this sitting; False if not answered in it."""
+        if not self._revert(seg):
+            return False
+        _persist(self.session, self.segments, self.entries)
+        return True
+
+    def record(self, seg: Segment, names: list[str], said: str) -> None:
+        """Save an answer (no names = guest), first undoing this line's earlier one."""
+        text = said or seg.text
+        self._revert(seg)
+        before = replace(seg, flags=list(seg.flags))
+        replaced = ([e for e in self.entries if e.get("segment_id") == seg.id]
+                    if is_reviewed(seg) else [])
+        self.entries[:] = [e for e in self.entries if not any(e is r for r in replaced)]
+        untaught = None
+        if seg.confirmed and seg.person and (vec := self.stored(seg)) is not None \
+                and self.lib.remove(seg.person, vec):
+            untaught = (seg.person, vec)
+        taught = None
+        seg.text = text
+        if not names:
+            # Someone not at the table: no name, nothing taught, not asked again.
+            seg.person, seg.person_score, seg.role = None, None, None
+            seg.flags, seg.confirmed = [GUEST], False
+        else:
+            if names[0] != seg.person:
+                seg.role = None  # the old speaker's role; finish assigns a new one
+            seg.person = names[0]
+            if len(names) == 1:
+                seg.confirmed, seg.flags = True, []
+                vec = self.teach(seg, names[0])
+                taught = None if vec is None else (names[0], vec)
+            else:
+                seg.flags, seg.confirmed = ["crosstalk-confirmed:" + ",".join(names)], False
+        entry = asdict(ReviewEntry(seg.id, seg.start, seg.end, names or ["guest"], seg.text))
+        self.answers[seg.id] = _Answer(before, entry, taught, replaced, untaught)
+        self.entries.append(entry)
+        _persist(self.session, self.segments, self.entries)
+
+
 def review(session: Session, segments: list[Segment], lib: VoiceLibrary, io: IO,
            player: Callable, embed: Callable[[np.ndarray, int], np.ndarray],
            pad_s: float = 3.0, cfg: TableConfig | None = None) -> ReviewResult:
@@ -125,10 +198,10 @@ def review(session: Session, segments: list[Segment], lib: VoiceLibrary, io: IO,
     todo = [by_id[i] for i in kinds if not is_reviewed(by_id[i])]
     info = sf.info(session.audio)
     duration = info.frames / info.samplerate
-    entries = (json.loads(session.review.read_text(encoding="utf-8"))
-               if session.review.exists() else [])
     total = len(todo)
-    answers: dict[int, _Answer] = {}  # by segment id, this sitting only
+    book = Reviewer(session, segments, lib,
+                    lambda seg, person: _teach(session, seg, person, lib, embed, io))
+    answers = book.answers
     menu = "  ".join(f"{i}) {m}" for i, m in enumerate(members, 1))
 
     def play(seg: Segment, pad: float = LINE_PAD_S) -> None:
@@ -155,37 +228,6 @@ def review(session: Session, segments: list[Segment], lib: VoiceLibrary, io: IO,
             if said.lower() != "b":  # back from here: ask who spoke again
                 return "ok", names, said
 
-    def record(seg: Segment, names: list[str], said: str) -> None:
-        """Save an answer (no names = guest), first undoing this line's earlier one."""
-        text = said or seg.text
-        old = answers.pop(seg.id, None)
-        if old:
-            vars(seg).update(vars(old.before))
-            entries[:] = [e for e in entries if e is not old.entry]
-            if old.taught:
-                lib.remove(*old.taught)
-        before = replace(seg, flags=list(seg.flags))
-        taught = None
-        seg.text = text
-        if not names:
-            # Someone not at the table: no name, nothing taught, not asked again.
-            seg.person, seg.person_score, seg.role = None, None, None
-            seg.flags = [GUEST]
-        else:
-            if names[0] != seg.person:
-                seg.role = None  # the old speaker's role; finish assigns a new one
-            seg.person = names[0]
-            if len(names) == 1:
-                seg.confirmed, seg.flags = True, []
-                vec = _teach(session, seg, names[0], lib, embed, io)
-                taught = None if vec is None else (names[0], vec)
-            else:
-                seg.flags = ["crosstalk-confirmed:" + ",".join(names)]
-        entry = asdict(ReviewEntry(seg.id, seg.start, seg.end, names or ["guest"], seg.text))
-        answers[seg.id] = _Answer(before, entry, taught)
-        entries.append(entry)
-        _persist(session, segments, entries)
-
     if todo:
         _warm_up(embed, io)
     try:
@@ -208,7 +250,7 @@ def review(session: Session, segments: list[Segment], lib: VoiceLibrary, io: IO,
                 i -= 1
                 continue
             if what != "s":
-                record(seg, names, said)
+                book.record(seg, names, said)
                 io.discard_typed()
             i += 1
     except KeyboardInterrupt:

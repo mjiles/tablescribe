@@ -43,6 +43,16 @@ def load_gold(path: Path) -> list[GoldLine]:
     return [GoldLine(**d) for d in data]
 
 
+def answer_key_ids(root: Path, segments: list[Segment]) -> set[int]:
+    """Lines inside a session's answer key (gold.json). They must never teach the
+    voice library, or `eval` would score itself."""
+    path = Path(root) / "gold.json"
+    if not path.exists():
+        return set()
+    spans = [(g.start, g.end) for g in load_gold(path)]
+    return {s.id for s in segments if any(min(s.end, b) > max(s.start, a) for a, b in spans)}
+
+
 def gold_from_review(review_json_path: Path) -> list[GoldLine]:
     """One name -> that person; several names -> "crosstalk"; role is unknown ("")."""
     out = []

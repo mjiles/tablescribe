@@ -1,0 +1,569 @@
+"""The browser page: a small server for this computer only, standard library only.
+
+Every rule about answers lives in review.Reviewer and every rule about naming in
+naming.NamingRound; this module only connects them to the page (ui.html)."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import secrets
+import shutil
+import threading
+import webbrowser
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import numpy as np
+import soundfile as sf
+
+from tablescribe.archive import Session
+from tablescribe.audio import clip_bounds, read_clip
+from tablescribe.cli import _SAFE_ID, session_id_for
+from tablescribe.config import TableConfig
+from tablescribe.evaluate import answer_key_ids
+from tablescribe.flags import GUEST, is_reviewed
+from tablescribe.jobs import Jobs, progress
+from tablescribe.models import Segment, load_segments, save_json
+from tablescribe.naming import NamingRound, table_members
+from tablescribe.output import to_markdown
+from tablescribe.pipeline import Settings, load_embeddings, readiness
+from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
+from tablescribe.voices import VoiceLibrary, apply_matches
+
+CONTEXT_S = 3.0
+MAX_CLIP_S = 60.0
+AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
+MAX_JSON = 100_000
+
+
+class Problem(Exception):
+    """An expected failure, shown to the user as is."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def title_for(sid: str) -> str:
+    m = re.fullmatch(r"s0*(\d+)(?:-p(\d+))?(?:-(.+))?", sid)
+    if not m:
+        return sid
+    title = f"Session {m.group(1)}"
+    if m.group(2):
+        title += f", part {m.group(2)}"
+    return title + (f" ({m.group(3).replace('-', ' ')})" if m.group(3) else "")
+
+
+def _sort_key(sid: str):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", sid) if t]
+
+
+def is_uncertain(s: Segment) -> bool:
+    """Who spoke is in doubt (an unknown role alone is not worth a listen)."""
+    return not is_reviewed(s) and (s.person is None or any(
+        f == "crosstalk" or f.startswith("unclear:") for f in s.flags))
+
+
+def _note(s: Segment) -> str:
+    if is_reviewed(s):
+        return ""
+    if s.person is None:
+        return "Not sure who"
+    for f in s.flags:
+        if f.startswith("unclear:"):
+            return " or ".join(f[len("unclear:"):].split("|")) + "?"
+    return "More than one person?" if "crosstalk" in s.flags else ""
+
+
+def _role(s: Segment) -> str:
+    r = s.role or ""
+    if r.startswith("npc:"):
+        return "as " + r[4:]
+    if r.startswith("pc:"):
+        return r[3:]
+    return {"ooc": "table talk", "narration": "narration"}.get(r, "")
+
+
+def _who(s: Segment) -> list[str]:
+    many = next((f for f in s.flags if f.startswith("crosstalk-confirmed:")), None)
+    if many:
+        return many.split(":", 1)[1].split(",")
+    return ["Guest"] if GUEST in s.flags else [s.person] if s.person else []
+
+
+@dataclass
+class _Open:
+    """A transcript being corrected, and the file version it was read from."""
+    book: Reviewer
+    by_id: dict[int, Segment]
+    version: int
+
+
+@dataclass
+class _Naming:
+    round: NamingRound
+    segments: list[Segment]
+    clip: Segment | None
+    named: list[tuple[Segment, str | None]]
+
+
+class App:
+    """What the page can ask for. Calls are serialised by `lock`."""
+
+    def __init__(self, data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary):
+        self.data, self.cfg, self.lib = Path(data), cfg, lib
+        self.members = table_members(cfg)
+        self.jobs = Jobs(self.data, table)
+        self.lock = threading.RLock()
+        self._open: dict[str, _Open] = {}
+        self._naming: dict[str, _Naming] = {}
+        self._counts: dict[str, tuple[tuple, dict]] = {}
+
+    # ---- sessions ----
+
+    def session(self, sid: str, must_exist: bool = True) -> Session:
+        if not _SAFE_ID.fullmatch(sid) or ".." in sid:
+            raise Problem("That is not a session name.")
+        sess = Session(self.data / "sessions" / sid)
+        if must_exist and not sess.root.is_dir():
+            raise Problem("There is no such session.", 404)
+        return sess
+
+    def _upload(self, sid: str) -> Path | None:
+        return next((p for p in (self.data / "uploads").glob(f"{sid}.*")
+                     if p.stem == sid and p.suffix.lower() in AUDIO_TYPES), None)
+
+    def _summary(self, sid: str, sess: Session) -> dict:
+        """State from the files; cached until one of them changes."""
+        def stamp(p: Path) -> int:
+            return p.stat().st_mtime_ns if p.exists() else 0
+
+        voices = tuple(self.lib.count(p) for p in self.members)
+        key = (stamp(sess.labeled_json), stamp(sess.matched), voices)
+        if sid in self._counts and self._counts[sid][0] == key:
+            return self._counts[sid][1]
+        out: dict = {"state": "paused"}
+        if key[0]:
+            segs = load_segments(sess.labeled_json)
+            out = {"state": "done", "outdated": key[0] < key[1],
+                   "uncertain": sum(map(is_uncertain, segs)),
+                   "missingRoles": sum(is_reviewed(s) and s.role is None and s.person is not None
+                                       for s in segs)}
+        elif key[1]:
+            r = readiness(load_segments(sess.matched), self.cfg, self.lib, Settings())
+            out = {"state": "ready" if r.ready_for_roles else "naming",
+                   "unknown": round(r.unknown_share, 3), "missing": r.missing_voices}
+        self._counts[sid] = (key, out)
+        return out
+
+    def state(self) -> dict:
+        job = self.jobs.current()
+        root, sessions = self.data / "sessions", []
+        for p in sorted(root.iterdir() if root.is_dir() else [], key=lambda p: _sort_key(p.name),
+                        reverse=True):
+            if not p.is_dir() or not _SAFE_ID.fullmatch(p.name):
+                continue
+            sess = Session(p)
+            item = {"id": p.name, "title": title_for(p.name), **self._summary(p.name, sess)}
+            if job and job["sid"] == p.name:
+                what, share = progress(sess)
+                item.update(busy=True, doing="Working out roles" if job["kind"] == "finish"
+                            else what, share=None if job["kind"] == "finish" else round(share, 3))
+            elif p.name in self.jobs.failed:
+                item["error"] = self.jobs.failed[p.name]
+            if sess.done("audio") and (copy := self._upload(p.name)):
+                try:
+                    copy.unlink()  # our own copy; audio.wav replaces it
+                except OSError:
+                    pass  # still being read: next time
+            sessions.append(item)
+        return {"sessions": sessions, "people": self.members, "characters": self.cfg.players,
+                "dm": self.cfg.dm, "working": bool(job)}
+
+    def _not_busy(self, sid: str) -> None:
+        job = self.jobs.current()
+        if job and job["sid"] == sid:
+            raise Problem("This session is being worked on. Try again when it is done.", 409)
+
+    # ---- reading and correcting ----
+
+    def _stored_print(self, sess: Session, segments: list[Segment]):
+        """line -> its saved voiceprint, or None when there is none that may teach."""
+        saved = ({s.id: s for s in load_segments(sess.segments)}
+                 if sess.done("segments") and sess.done("embeddings") else {})
+        embs = load_embeddings(sess) if saved else {}
+        blocked = answer_key_ids(sess.root, segments)
+
+        def stored(seg: Segment) -> np.ndarray | None:
+            same = saved.get(seg.id)  # ids only match while the lines are the same
+            if (same is None or (same.start, same.end) != (seg.start, seg.end)
+                    or seg.id in blocked or seg.end - seg.start < MIN_TEACH_S):
+                return None
+            vec = embs.get(seg.id)
+            if vec is None or not np.all(np.isfinite(vec)):
+                return None
+            return np.asarray(vec, dtype=float)
+        return stored
+
+    def _opened(self, sid: str) -> _Open:
+        sess = self.session(sid)
+        if not sess.done("labeled"):
+            raise Problem("This session has no transcript yet.", 404)
+        version = sess.labeled_json.stat().st_mtime_ns
+        have = self._open.get(sid)
+        if have is None or have.version != version:  # changed by another command: read again
+            segments = load_segments(sess.labeled_json)
+            stored = self._stored_print(sess, segments)
+
+            def teach(seg: Segment, person: str) -> np.ndarray | None:
+                vec = stored(seg)
+                if vec is not None:
+                    self.lib.add(person, vec)
+                return vec
+
+            have = _Open(Reviewer(sess, segments, self.lib, teach, stored),
+                         {s.id: s for s in segments}, version)
+            self._open[sid] = have
+        return have
+
+    def _line(self, o: _Open, s: Segment) -> dict:
+        return {"id": s.id, "start": s.start, "end": s.end, "text": s.text, "who": _who(s),
+                "role": _role(s), "note": _note(s), "uncertain": is_uncertain(s),
+                "checked": is_reviewed(s), "undo": s.id in o.book.answers}
+
+    def transcript(self, sid: str) -> dict:
+        o = self._opened(sid)
+        return {"id": sid, "title": title_for(sid),
+                "lines": [self._line(o, s) for s in o.book.segments]}
+
+    def markdown(self, sid: str) -> str:
+        return to_markdown(self._opened(sid).book.segments)
+
+    def _find(self, o: _Open, line) -> Segment:
+        if not isinstance(line, int) or line not in o.by_id:
+            raise Problem("That line is not in this transcript.", 404)
+        return o.by_id[line]
+
+    def answer(self, sid: str, body: dict) -> dict:
+        self._not_busy(sid)
+        names, text = body.get("names"), body.get("text", "")
+        if (not isinstance(names, list) or any(n not in self.members for n in names)
+                or len(set(names)) != len(names)):
+            raise Problem("Pick people from the list.")
+        if not isinstance(text, str):
+            raise Problem("The words must be text.")
+        o = self._opened(sid)
+        seg = self._find(o, body.get("line"))
+        o.book.record(seg, names, " ".join(text.split()))
+        o.version = self.session(sid).labeled_json.stat().st_mtime_ns
+        return self._line(o, seg)
+
+    def undo(self, sid: str, body: dict) -> dict:
+        self._not_busy(sid)
+        o = self._opened(sid)
+        seg = self._find(o, body.get("line"))
+        if not o.book.undo(seg):
+            raise Problem("There is nothing to undo on this line.")
+        o.version = self.session(sid).labeled_json.stat().st_mtime_ns
+        return self._line(o, seg)
+
+    def clip(self, sid: str, start: float, end: float, around: bool) -> bytes:
+        sess = self.session(sid)
+        if not sess.done("audio"):
+            raise Problem("The audio for this session is missing.", 404)
+        if not (0 <= start < end < float("inf")):
+            raise Problem("That is not a stretch of the recording.")
+        info = sf.info(sess.audio)
+        a, b = clip_bounds(start, min(end, start + MAX_CLIP_S), CONTEXT_S if around else LINE_PAD_S,
+                           info.frames / info.samplerate)
+        samples, sr = read_clip(sess.audio, a, b)
+        out = io.BytesIO()
+        sf.write(out, samples, sr, format="WAV", subtype="PCM_16")
+        return out.getvalue()
+
+    # ---- naming new voices ----
+
+    def _naming_view(self, n: _Naming) -> dict:
+        c = n.clip
+        return {"clip": c and {"start": c.start, "end": c.end, "text": c.text},
+                "asked": len(n.named), "undo": bool(n.named),
+                "people": {p: self.lib.count(p) for p in self.members},
+                "enough": Settings().min_clips}
+
+    def naming(self, sid: str) -> dict:
+        self._not_busy(sid)
+        n = self._naming.get(sid)
+        if n is None:
+            sess = self.session(sid)
+            if not sess.done("matched"):
+                raise Problem("This recording has not been processed yet.")
+            segs = load_segments(sess.matched)
+            rnd = NamingRound(segs, load_embeddings(sess), self.lib, self.cfg,
+                              exclude=answer_key_ids(sess.root, segs))
+            n = self._naming[sid] = _Naming(rnd, segs, rnd.next(), [])
+        return self._naming_view(n)
+
+    def name_clip(self, sid: str, body: dict) -> dict:
+        """person = a table member, or null to skip (two people, or can't tell)."""
+        self.naming(sid)
+        n, person = self._naming[sid], body.get("person")
+        if n.clip is None:
+            raise Problem("There are no more clips to name.")
+        if person is not None and person not in self.members:
+            raise Problem("Pick someone from the list.")
+        if person is not None:
+            self.lib.add(person, n.round.embs[n.clip.id])
+        n.named.append((n.clip, person))
+        n.clip = n.round.next()
+        return self._naming_view(n)
+
+    def undo_name(self, sid: str, body: dict) -> dict:
+        self.naming(sid)
+        n = self._naming[sid]
+        if not n.named:
+            raise Problem("There is nothing to undo.")
+        seg, person = n.named.pop()
+        if person is not None:
+            self.lib.remove(person, n.round.embs[seg.id])
+        n.round.put_back(n.clip)
+        n.clip = seg
+        return self._naming_view(n)
+
+    def end_naming(self, sid: str, body: dict) -> dict:
+        self.naming(sid)
+        n, sess, cfg = self._naming.pop(sid), self.session(sid), Settings()
+        apply_matches(n.segments, n.round.embs, self.lib, cfg.threshold, cfg.margin)
+        save_json(sess.matched, n.segments)
+        return self.state()
+
+    # ---- heavy work ----
+
+    def _start(self, sid: str, args: list[str]) -> dict:
+        self._naming.pop(sid, None)
+        try:
+            self.jobs.start(sid, args)
+        except RuntimeError as e:
+            raise Problem(str(e), 409) from None
+        return self.state()
+
+    def finish(self, sid: str, body: dict) -> dict:
+        """Write the transcript, or refresh its roles after corrections."""
+        if not self.session(sid).done("matched"):
+            raise Problem("This recording has not been processed yet.")
+        return self._start(sid, ["finish", sid, *(["--anyway"] if body.get("anyway") else [])])
+
+    def resume(self, sid: str, body: dict) -> dict:
+        sess = self.session(sid)
+        source = sess.audio if sess.done("audio") else self._upload(sid)
+        if source is None:
+            raise Problem("The recording is missing. Add it again under a new name.")
+        return self._start(sid, ["run", str(source), "--session", sid])
+
+    def stop(self) -> dict:
+        self.jobs.stop()
+        return self.state()
+
+    def new_id(self, name: str, filename: str) -> tuple[str, str]:
+        ext = Path(filename).suffix.lower()
+        if ext not in AUDIO_TYPES:
+            raise Problem("That does not look like a recording. Use an m4a, mp3 or wav file.")
+        sid = session_id_for((name.strip() or Path(filename).stem) + ext)
+        if self.session(sid, must_exist=False).root.exists():
+            raise Problem(f"{title_for(sid)} already exists. Give this one another name.", 409)
+        if self.jobs.current():
+            raise Problem("Another recording is being processed. Add this one when it is done.", 409)
+        return sid, ext
+
+    def receive(self, sid: str, ext: str, stream, length: int) -> None:
+        """Copy an uploaded recording into data/uploads (removed once converted)."""
+        folder = self.data / "uploads"
+        folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(folder).free < length * 3:
+            raise Problem("There is not enough free disk space for this recording.")
+        part, left = folder / f"{sid}{ext}.part", length
+        try:
+            with open(part, "wb") as f:
+                while left:
+                    block = stream.read(min(left, 1 << 20))
+                    if not block:
+                        raise Problem("The recording did not arrive complete. Try again.")
+                    f.write(block)
+                    left -= len(block)
+            part.replace(folder / f"{sid}{ext}")
+        finally:
+            part.unlink(missing_ok=True)
+
+    def add(self, sid: str) -> dict:
+        self.session(sid, must_exist=False).root.mkdir(parents=True, exist_ok=True)
+        return self.resume(sid, {})
+
+
+class _Body:
+    """An upload that can be read to its end even when it is refused: Windows drops
+    the connection, and the reason with it, if we answer with data still unread."""
+
+    def __init__(self, stream, length: int):
+        self._stream, self._left = stream, length
+
+    def read(self, n: int) -> bytes:
+        block = self._stream.read(min(n, self._left))
+        self._left -= len(block)
+        return block
+
+    def drain(self) -> None:
+        while self._left and self.read(1 << 20):
+            pass
+
+
+_ACTIONS = {"answer": App.answer, "undo": App.undo, "name": App.name_clip,
+            "name-undo": App.undo_name, "name-end": App.end_naming,
+            "finish": App.finish, "resume": App.resume}
+
+
+def make_server(app: App, port: int) -> ThreadingHTTPServer:
+    key = secrets.token_urlsafe(24)
+    page = (Path(__file__).with_name("ui.html").read_text(encoding="utf-8")
+            .replace("__KEY__", key))
+    policy = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                    "connect-src 'self'; media-src 'self' blob:; img-src data:; base-uri 'none'; "
+                    "form-action 'none'; frame-ancestors 'none'")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a) -> None:  # nothing about the table goes to the console
+            pass
+
+        def _send(self, status: int, body: bytes, kind: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", policy)
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, data, status: int = 200) -> None:
+            self._send(status, json.dumps(data).encode(), "application/json")
+
+        def _local(self) -> None:
+            """Refuse other websites: a wrong Host is another site's name pointed at
+            this computer; Sec-Fetch-Site is set by the browser itself."""
+            here = self.server.server_address[1]
+            if self.headers.get("Host") not in (f"127.0.0.1:{here}", f"localhost:{here}"):
+                raise Problem("Not allowed.", 403)
+            if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+                if urlsplit(self.path).path != "/":  # following a link to the page is fine
+                    raise Problem("Not allowed.", 403)
+
+        def _handle(self, fn) -> None:
+            try:
+                self._local()
+                fn()
+            except Problem as e:
+                self._json({"error": str(e)}, e.status)
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True  # the page went away
+            except Exception as e:
+                self._json({"error": f"Something went wrong ({type(e).__name__})."}, 500)
+
+        def do_GET(self) -> None:
+            self._handle(self._get)
+
+        def do_POST(self) -> None:
+            self.close_connection = True  # an unread body must not be taken for a request
+            self._handle(self._post)
+
+        def _get(self) -> None:
+            url = urlsplit(self.path)
+            parts = [unquote(p) for p in url.path.split("/") if p]
+            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            if not parts:
+                return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if parts == ["api", "state"]:
+                with app.lock:
+                    out = app.state()
+                return self._json(out)
+            if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
+                sid, what = parts[2:]
+                if what == "clip":
+                    try:
+                        a, b = float(q["start"]), float(q["end"])
+                    except (KeyError, ValueError):
+                        raise Problem("That is not a stretch of the recording.") from None
+                    return self._send(200, app.clip(sid, a, b, "around" in q), "audio/wav")
+                fn = {"transcript": app.transcript, "naming": app.naming}.get(what)
+                if fn or what == "markdown":
+                    with app.lock:
+                        out = fn(sid) if fn else {"text": app.markdown(sid)}
+                    return self._json(out)
+            raise Problem("Not found.", 404)
+
+        def _post(self) -> None:
+            if not secrets.compare_digest(self.headers.get("X-Key", "").encode(), key.encode()):
+                raise Problem("This page is out of date. Reload it.", 403)
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                raise Problem("Bad request.") from None
+            if length < 0:
+                raise Problem("Bad request.")
+            url = urlsplit(self.path)
+            parts = [unquote(p) for p in url.path.split("/") if p]
+            if parts == ["api", "recordings"]:
+                q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+                body = _Body(self.rfile, length)
+                try:
+                    with app.lock:
+                        sid, ext = app.new_id(q.get("name", ""), q.get("file", ""))
+                    app.receive(sid, ext, body, length)
+                finally:
+                    body.drain()
+                with app.lock:
+                    return self._json({"id": sid, **app.add(sid)})
+            if length > MAX_JSON:
+                raise Problem("Too long.", 413)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                raise Problem("Bad request.") from None
+            if not isinstance(body, dict):
+                raise Problem("Bad request.")
+            if parts == ["api", "stop"]:
+                with app.lock:
+                    return self._json(app.stop())
+            if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in _ACTIONS:
+                with app.lock:
+                    return self._json(_ACTIONS[parts[3]](app, parts[2], body))
+            raise Problem("Not found.", 404)
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = False  # on Windows, True lets two servers share a port
+
+    return Server(("127.0.0.1", port), Handler)
+
+
+def serve(data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary, port: int,
+          browser: bool, say) -> None:
+    app = App(Path(data).resolve(), Path(table).resolve(), cfg, lib)
+    server = make_server(app, port)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    say(f"tablescribe is open at {url}\nLeave this window open. Press Ctrl+C to close it.")
+    if browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    if app.jobs.current():
+        say("A recording is still being processed in the background. "
+            "Run `tablescribe ui` again to see it or stop it.")

@@ -42,20 +42,23 @@ class VoiceLibrary:
         path = self._path(person)
         self._save(path, np.vstack([np.load(path), row]) if path.exists() else row)
 
-    def remove(self, person: str, emb: np.ndarray) -> None:
-        """Undo an `add`: drop the latest clip equal to `emb`, if there is one."""
+    def remove(self, person: str, emb: np.ndarray) -> bool:
+        """Undo an `add`: drop the latest clip equal to `emb`; False if there is none."""
         path = self._path(person)
         if not path.exists():
-            return
+            return False
         rows = np.load(path)
+        if rows.shape[1] != np.size(emb):
+            return False
         hits = np.flatnonzero((rows == np.asarray(emb, dtype=float).reshape(1, -1)).all(axis=1))
         if not len(hits):
-            return
+            return False
         rows = np.delete(rows, hits[-1], axis=0)
         if len(rows):
             self._save(path, rows)
         else:
             path.unlink()
+        return True
 
     @staticmethod
     def _save(path: Path, rows: np.ndarray) -> None:
