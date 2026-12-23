@@ -102,7 +102,8 @@ class VoiceLibrary:
 # Turns voice scores into a chance of being right. Fitted on 151 named clips, each
 # guessed without itself, and checked on the one-speaker lines of an answer key.
 SHARPNESS = 24.0
-CROSSTALK_FACTOR = 0.35  # flagged lines named the right single person a third as often
+CROSSTALK_FACTOR = 0.27  # flagged lines naming the right single person: 20 of 73, two answer keys
+SOLO = 0.81              # unflagged lines with one person talking: 72 of 89, two answer keys
 CLOSE_FACTOR = 0.2       # two voices scoring alike: all 7 such lines heard were both people
 BORROWED = 0.5           # too short to match, named after a nearby line
 MOST = 0.97              # never claim certainty about a line nobody checked
@@ -128,6 +129,8 @@ def chances(segments: list[Segment], embs: dict[int, np.ndarray],
             p *= CLOSE_FACTOR
         elif "crosstalk" in s.flags:
             p = min(p, MOST) * CROSSTALK_FACTOR
+        else:
+            p = min(p, MOST) * SOLO
         out[s.id] = min(p, MOST)
     return out
 

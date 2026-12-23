@@ -78,3 +78,16 @@ I ran my session-summary skill twice on the same session, with the same model an
 ## Earlier evidence
 
 The spike results (91% on 35 single-speaker clips; 31 of 31 confident calls right) are in `docs/decisions.md`. They come from 48 clips of a 20-minute excerpt, not from full sessions, so they are a reason to build this and not a result for the finished tool.
+
+## Second session, and cutting lines
+
+A second 6-minute stretch, from a different session, was labeled by ear after lines were cut where the voice changes. None of the cutting settings came from this session. Of its 117 clips, 56 had several people, 54 had one person, and 7 could not be told.
+
+| Same 54 one-person clips | Before cutting | After cutting |
+|---|---|---|
+| Right name | 28 (52%) | 37 (69%) |
+| Right name and not flagged | 15 | 25 |
+
+Nine clips went from wrong to right and none the other way. Of the 15 cut lines in the stretch, 14 really were shared.
+
+The clips were the lines as cut, which favors the cut version a little. Scored per line, as above, the cut version is right on 23% of lines, wrong on 21% and unclear on 56%. A clip with several people can never count as right, so this session's ceiling is low. When the tool named one person it was right 52% of the time, against 86% in the first session: most of the misses are lines where a second person was also talking and nothing flagged it.

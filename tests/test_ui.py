@@ -444,7 +444,7 @@ def test_sure_is_a_chance_and_disappears_once_checked(app):
     app.lib.add("Dana", np.eye(8)[0])
     app.lib.add("Robin", np.eye(8)[2])
     a, b, c, _ = app.transcript("s04")["lines"]
-    assert a["sure"] == 97 and b["sure"] is None and c["sure"] == 34  # flagged as overlap
+    assert a["sure"] == 79 and b["sure"] is None and c["sure"] == 26  # flagged as overlap
     assert app.answer("s04", {"line": 0, "names": ["Dana"]})["sure"] is None
 
 

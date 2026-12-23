@@ -117,7 +117,7 @@ About 7 hours for a 4-hour session, so it is an overnight job. Speaker separatio
 
 Spike (48 clips labeled by ear from a 20-minute excerpt): matching each segment to the closest named voice was right on 32 of 35 single-speaker clips (91%). Among the 31 confident calls, all 31 were right; the other 4 were left unknown or unclear for review. The separation model's own groups mixed people, which is why the tool does not use them.
 
-First real session (85 minutes, scored on a 6-minute stretch labeled blind by ear): when the tool names a speaker it is right 86% of the time, and it names someone wrongly on 8% of lines. It leaves 46% of lines unclear, mostly where it hears people talking over each other. Role accuracy is 58%. On the same session, a summary written from the labeled transcript made no wrong "who did this" claims where the plain one made one, and its questions pointed to specific lines to check. Details and the breakdown: [docs/evaluation.md](docs/evaluation.md).
+First real session (85 minutes, scored on a 6-minute stretch labeled blind by ear): when the tool names a speaker it is right 86% of the time, and it names someone wrongly on 8% of lines. It leaves 46% of lines unclear, mostly where it hears people talking over each other. Role accuracy is 58%. A second session, scored after settings were fixed, was much harder: half of its clips had several people talking. There the name was right on 52% of the lines it named, and 56% were left unclear. On the same session, a summary written from the labeled transcript made no wrong "who did this" claims where the plain one made one, and its questions pointed to specific lines to check. Details and the breakdown: [docs/evaluation.md](docs/evaluation.md).
 
 ## Limits
 
