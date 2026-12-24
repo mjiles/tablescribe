@@ -122,3 +122,20 @@ def test_an_interrupted_redo_changes_nothing_and_continues(sess, lib):
     assert sess.segments.read_bytes() == before
     n = len(t.calls)
     assert redo_words(sess, lib, t, e()).old_lines == 20 and len(t.calls) == n
+
+
+def test_a_line_checked_while_the_redo_runs_is_kept(sess, lib):
+    segs = load_segments(sess.segments)
+    a = [s for s in segs if 60 <= s.start < 120][5]
+    save_json(sess.labeled_json, segs)
+
+    class Meanwhile(FakeEmbedder):
+        def embed(self, wav, spans):
+            a.person, a.confirmed = "Dana", True
+            save_json(sess.labeled_json, segs)
+            return super().embed(wav, spans)
+
+    t = Better()
+    got = redo_words(sess, lib, t, Meanwhile(lambda x, y: A))
+    assert got.old_lines == 19 and len(t.calls) == 1
+    assert [x.text for x in load_segments(sess.segments) if x.start == a.start] == [a.text]

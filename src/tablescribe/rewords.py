@@ -82,6 +82,16 @@ def _inside(s, spans) -> bool:
     return any(min(s.end, b) > max(s.start, a) for a, b in spans)
 
 
+def _checked(sess: Session) -> list[tuple[float, float]]:
+    """Where the lines are that the user answered, in the transcript or an answer key."""
+    out = []
+    if sess.done("labeled"):
+        out += [(s.start, s.end) for s in load_segments(sess.labeled_json) if is_reviewed(s)]
+    if (sess.root / "gold.json").exists():
+        out += [(g.start, g.end) for g in load_gold(sess.root / "gold.json")]
+    return out
+
+
 def redo_words(sess: Session, lib: VoiceLibrary, t: Transcriber, e: Embedder,
                min_clips: int = 5, chunk_s: float = 600) -> Redone:
     """Replace the lines of the bad stretches. Interrupted work continues where it
@@ -93,12 +103,7 @@ def redo_words(sess: Session, lib: VoiceLibrary, t: Transcriber, e: Embedder,
     duration = info.frames / info.samplerate
     by_line = _line_words(segments, old_words)
 
-    pins = []
-    if sess.done("labeled"):
-        pins += [(s.start, s.end) for s in load_segments(sess.labeled_json) if is_reviewed(s)]
-    if (sess.root / "gold.json").exists():
-        pins += [(g.start, g.end) for g in load_gold(sess.root / "gold.json")]
-
+    pins = _checked(sess)
     work = sess.root / "rewords"
     gone: set[int] = set()
     fresh: list[Segment] = []
@@ -145,6 +150,11 @@ def redo_words(sess: Session, lib: VoiceLibrary, t: Transcriber, e: Embedder,
         fresh, prints, _ = cut_lines(sess, fresh, prints, mine,
                                      _windows(sess, lines, e, work / "windows"),
                                      turns, lib, people, e)
+
+    if _checked(sess) != pins:  # the user checked a line meanwhile: keep that one too
+        shutil.rmtree(work / "prints", ignore_errors=True)
+        shutil.rmtree(work / "windows", ignore_errors=True)
+        return redo_words(sess, lib, t, e, min_clips, chunk_s)
 
     with np.load(sess.embeddings) as z:
         embs = {int(k): z[k] for k in z.files}

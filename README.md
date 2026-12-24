@@ -42,7 +42,7 @@ Why matching per segment instead of trusting the model's speaker groups: see [do
 ## Privacy
 
 - Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
-- The only thing that leaves the machine is transcript text, sent to Claude Code, and only in the role step. Skip it by not installing Claude Code.
+- The only thing that leaves the machine is transcript text, sent to Claude Code: for the roles, the shared-line check, a summary and the brief. Skip it by not installing Claude Code.
 - The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
 - Models are downloaded from Hugging Face, once.
 - Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.
