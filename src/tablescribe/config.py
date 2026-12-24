@@ -12,6 +12,8 @@ class TableConfig:
     dm: str
     players: dict[str, str] = field(default_factory=dict)  # person -> character
     glossary: list[str] = field(default_factory=list)
+    transcripts: str | None = None  # folder in an Obsidian vault for `send`
+    part_order: list[str] = field(default_factory=list)  # recordings of one session, first to last
 
 
 def load_table_config(path: Path) -> TableConfig:
@@ -21,6 +23,8 @@ def load_table_config(path: Path) -> TableConfig:
         dm=data["dm"],
         players=dict(data.get("players", {})),
         glossary=list(data.get("glossary", [])),
+        transcripts=data.get("obsidian", {}).get("transcripts"),
+        part_order=list(data.get("obsidian", {}).get("part_order", [])),
     )
 
 

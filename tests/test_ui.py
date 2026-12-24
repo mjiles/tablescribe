@@ -70,6 +70,23 @@ def web(app):
     server.server_close()
 
 
+# ---- sending to a vault ----
+
+def test_send_saves_a_note_and_is_only_offered_with_a_vault(app, web, tmp_path):
+    assert app.state()["vault"] is False
+    status, out = web("POST", "/api/sessions/s04/send", {}, web.key)
+    assert status == 400 and "No vault" in json.loads(out)["error"]
+    (tmp_path / "vault").mkdir()
+    app.cfg = TableConfig(dm="Dana", players=CFG.players, transcripts=str(tmp_path / "vault"))
+    assert app.state()["vault"] is True
+    status, out = web("POST", "/api/sessions/s04/send", {}, web.key)
+    assert (status, json.loads(out)) == (200, {"note": "Session 4 Transcript", "changed": True, "parts": 1})
+    assert app.send("s04", {})["changed"] is False
+    app.answer("s04", {"line": 1, "names": ["Sam"]})  # a correction reaches the note
+    assert app.send("s04", {})["changed"] is True
+    assert "**Sam:** words 1 ✓" in (tmp_path / "vault" / "Session 4 Transcript.md").read_text(encoding="utf-8")
+
+
 # ---- reading ----
 
 def test_titles():

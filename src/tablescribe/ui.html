@@ -300,6 +300,8 @@ function drawScript(s) {
         el("span", {class: "hint", id: "count", role: "status"}), el("span", {class: "gap"}),
         el("button", {id: "roles", hidden: true, onclick: guard(update),
           title: "Works out who was in character on lines with a new speaker. Sends the words, never the audio, to Claude."}),
+        state.vault && el("button", {id: "send", onclick: guard(sendNote),
+          title: "Saves this session's transcript as a note in your Obsidian vault. Text only, never the audio."}, "Send to Obsidian"),
         el("button", {onclick: guard(copyText)}, "Copy transcript")),
       el("div", {class: "notice", id: "notice", hidden: true})),
     el("div", {id: "lines"}, ...script.lines.map(drawLine)));
@@ -369,6 +371,13 @@ function drawNotice(s) {
 async function copyText() {
   const {text} = await on(current, "markdown");
   await navigator.clipboard.writeText(text); toast("Transcript copied.");
+}
+async function sendNote() {
+  const b = $("send"); b.disabled = true;
+  try {
+    const got = await on(current, "send", {});
+    toast(got.changed ? `Saved to your vault as "${got.note}"${got.parts > 1 ? `, with its ${got.parts} parts joined` : ""}.` : "Your vault already has this version.");
+  } finally { b.disabled = false; }
 }
 const node = id => document.querySelector(`[data-line="${id}"]`);
 function drawLine(l) {

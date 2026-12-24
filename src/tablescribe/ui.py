@@ -36,6 +36,7 @@ from tablescribe.pipeline import Settings, load_embeddings, load_short, readines
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
 from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
+from tablescribe.send import SendError, parts_of, send, session_number
 from tablescribe.several import load_chances
 from tablescribe.voices import VoiceLibrary, chances
 
@@ -193,7 +194,8 @@ class App:
                     pass  # still being read: next time
             sessions.append(item)
         return {"sessions": sessions, "people": self.members, "characters": self.cfg.players,
-                "dm": self.cfg.dm, "working": bool(job)}
+                "dm": self.cfg.dm, "working": bool(job),
+                "vault": bool(self.cfg.transcripts)}
 
     def _not_busy(self, sid: str) -> None:
         job = self.jobs.current()
@@ -266,6 +268,17 @@ class App:
 
     def markdown(self, sid: str) -> str:
         return to_markdown(self._opened(sid).book.segments)
+
+    def send(self, sid: str, body: dict) -> dict:
+        self.session(sid)
+        if session_number(sid) is not None:
+            for part in parts_of(self.data, sid, []):
+                self._not_busy(part)  # its transcript is about to change
+        try:
+            got = send(self.data, sid, self.cfg)
+        except SendError as e:
+            raise Problem(str(e)) from None
+        return {"note": got.path.stem, "changed": got.changed, "parts": len(got.parts)}
 
     def _find(self, o: _Open, line) -> Segment:
         if not isinstance(line, int) or line not in o.by_id:
@@ -660,7 +673,8 @@ _ACTIONS = {"answer": App.answer, "undo": App.undo, "name": App.name_clip,
             "name-undo": App.undo_name, "name-end": App.end_naming,
             "finish": App.finish, "resume": App.resume, "role": App.role,
             "summarize": App.summarize, "recheck": App.recheck, "key-start": App.key_start,
-            "key-answer": App.key_answer, "key-undo": App.key_undo}
+            "key-answer": App.key_answer, "key-undo": App.key_undo,
+            "send": App.send}
 
 
 def make_server(app: App, port: int) -> ThreadingHTTPServer:

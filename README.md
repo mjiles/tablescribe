@@ -73,7 +73,7 @@ uv sync
 copy table.example.toml table.toml
 ```
 
-`table.toml` sets the DM, each player and their character, and a glossary of names (places, NPCs) that the role step may use to fix misspellings. `tablescribe glossary import <vault>` adds note names from an Obsidian vault.
+`table.toml` sets the DM, each player and their character, and a glossary of names (places, NPCs) that the role step may use to fix misspellings. `tablescribe glossary import <vault>` adds note names from an Obsidian vault. An optional `[obsidian]` section says where `tablescribe send` saves transcripts; `table.example.toml` shows it.
 
 ## Commands
 
@@ -94,6 +94,7 @@ tablescribe name s04 --clips 10                 # spot check: offer 10 clips eve
 tablescribe finish s04                          # add roles, write labeled.md and labeled.json (--anyway continues even if voices are missing)
 tablescribe review s04                          # listen to flagged moments and correct them
 tablescribe split s04                           # cut lines where the speaker changes, in a session processed before this existed (--undo puts them back)
+tablescribe send s04                            # save the transcript as a note in your Obsidian vault (text only)
 tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)
 tablescribe gold s04 --from 12:00 --to 18:00   # label a stretch by ear, blind, as an answer key
 tablescribe eval s04 --gold data/sessions/s04/gold.json  # score against it

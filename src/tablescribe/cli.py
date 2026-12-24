@@ -1,4 +1,4 @@
-"""The `tablescribe` command line: run, name, review, finish, summary, ui, batch, glossary,
+"""The `tablescribe` command line: run, name, review, finish, summary, send, ui, batch, glossary,
 gold, eval."""
 from __future__ import annotations
 
@@ -352,6 +352,25 @@ def summary(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
         raise CliError(str(e)) from None
     typer.echo(out["recap"])
     typer.echo(f"{len(out['events'])} events, {len(out['check'])} lines worth checking.")
+
+
+@app.command("send")
+@_guard
+def send_(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Save a finished session's transcript (text only) in your Obsidian vault."""
+    from tablescribe.send import SendError, send
+
+    ctx = _ctx(data, table)
+    _existing(ctx, session, "labeled")
+    try:
+        got = send(ctx.data, session, ctx.cfg)
+    except SendError as e:
+        raise CliError(str(e)) from None
+    typer.echo(f"{'Saved' if got.changed else 'The note is already up to date'}: {got.path}")
+    if len(got.parts) > 1:
+        typer.echo(f"Joined {len(got.parts)} recordings: {', '.join(got.parts)}")
+    if got.backup:
+        typer.echo(f"The note it replaced is kept at {got.backup}")
 
 
 @app.command()

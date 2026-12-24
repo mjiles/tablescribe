@@ -9,3 +9,9 @@ Robin = "Thistle"
 Sam = "Brindle"
 Alex = "Corvin"
 Jo = "Maren"
+
+# Optional: where `tablescribe send` saves transcripts, for the DM Focus sidebar.
+# part_order is only needed when a session's recordings are not numbered (-p1, -p2).
+# [obsidian]
+# transcripts = 'C:\Vault\Transcripts'
+# part_order = ["s11-extra-b", "s11-extra-a", "s11"]

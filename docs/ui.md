@@ -16,6 +16,7 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 - Lists the few lines most worth an answer (below), and matches the session again with what it learned from them.
 - Collects clips of how the DM played each character, to hear before a session. Pin the best ones, and join two names for one character.
 - Adds a recording, shows progress, and resumes after an interruption.
+- Saves a session to an Obsidian vault as one note, when a folder is set in `table.toml`.
 - Names new voices with the same buttons, only when a recording needs it.
 
 Not in the page: glossary import and batch runs. Those stay commands.
@@ -37,6 +38,7 @@ Not in the page: glossary import and batch runs. Those stay commands.
 - **Two voices scoring alike means two people.** I had read a close score as "could be either". In the first 6 such lines checked by ear, all were several people, and in 5 it was exactly the pair named. The page now asks "both?", and no longer offers these lines for teaching, since only a line with one person teaches a voice.
 - **The percentage is a chance of being right, not a voice score.** Raw voice scores run from about 0.3 to 0.8 and mean little to a reader. I fitted a conversion on 151 named clips, each guessed without itself: lines given 70 to 90% were right 86% of the time, and lines given over 90% were right 96%. Lines flagged as possible overlap are cut to about a third, which is how often they were right in the answer key. A second answer key showed those figures were too high: lines given over 90% were right only 61% of the time there, mostly because a second person was also talking. Both keys together now set the discount for flagged lines and for unflagged ones, so no unchecked line shows more than 79%. The two sessions differ a lot, so read the number as an average over sessions, not a promise about one.
 - **An answer key never teaches.** The stretch is locked out of the voice library as soon as it is chosen, and it is picked from lines the library has not heard. It favors stretches where many people talk, so it is probably harder than an average six minutes.
+- **One note per session, text only.** The DM Focus sidebar looks transcripts up by session number, so recordings in parts are joined, with the times running on. If a part is unfinished, nothing is sent. A note that differs is copied to `data/obsidian-backups` before it is replaced. Recordings are never sent: a vault often sits in a synced folder, and that would upload everyone's voices.
 - **Only this computer can use it.** The server listens on 127.0.0.1, checks the address it was asked for, and requires a one-time key on every change, so another website open in the browser cannot read or edit a transcript.
 
 ## Does it keep improving?
