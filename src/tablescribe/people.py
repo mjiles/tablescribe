@@ -25,7 +25,7 @@ from tablescribe.pipeline import load_embeddings, load_short
 from tablescribe.roles import ClaudeCodeRunner, ClaudeRunner
 from tablescribe.send import groups, title_for
 from tablescribe.several import load_chances
-from tablescribe.spotlight import _one_person, report
+from tablescribe.spotlight import HERE_LINES, _one_person, report
 from tablescribe.summary import _doubt
 from tablescribe.voices import VoiceLibrary, _unit, chances
 
@@ -220,12 +220,15 @@ class People:
         voice, words, unsure = [], [], []
         right = checked = count = read = 0
         time_in = {"story": 0.0, "table": 0.0}
+        here = {sid for _, group in groups(self.data, cfg) if sum(
+            d["s"].person == who and _one_person(d["s"]) for sid in group
+            for d in self._lines(sid)) >= HERE_LINES for sid in group}
         for sid in sids:
             lines = self._lines(sid)
             read += (self.data / "sessions" / sid / "context.json").exists()
             for d in lines:
                 s, said = d["s"], d["words"]
-                mine, alone = s.person == who, _one_person(s)
+                mine, alone = s.person == who, _one_person(s) and (sid in here or not here)
                 if mine and alone:
                     count += 1
                     if s.role != "unclear":
@@ -279,12 +282,33 @@ def _writeup_path(data: Path, who: str) -> Path:
     return Path(data) / "people" / (quote(who, safe="").replace(".", "%2E") + ".json")
 
 
+def sessions_with(data: Path, cfg: TableConfig, who: str) -> set[str]:
+    """Recordings of the sessions they were at. A few stray lines are more likely a wrong match."""
+    out: set[str] = set()
+    for _, sids in groups(data, cfg):
+        if sum(s.person == who and _one_person(s) for sid in sids
+               for s in load_segments(Path(data) / "sessions" / sid / "labeled.json")) >= HERE_LINES:
+            out.update(sids)
+    return out
+
+
+def _bar(path: Path, share: float) -> None:
+    """The page may be reading this file, which stops Windows from replacing it. Only a bar."""
+    try:
+        _save(path, {"share": share})
+    except OSError:
+        pass
+
+
 def _their_lines(data: Path, sids: list[str], who: str, cfg: TableConfig) -> tuple[str, dict]:
     """Their lines with the line before each, and where every numbered line is."""
     out, where, room = [], {}, ROOM // max(1, len(sids))
     for sid in sids:
         segments = load_segments(Path(data) / "sessions" / sid / "labeled.json")
+        said = load_context(Session(Path(data) / "sessions" / sid), segments, cfg) or {}
+        other = {i for i, d in said.items() if d["who"] != who and d["sure"] >= SURE}
         mine = [i for i, s in enumerate(segments) if s.person == who and _one_person(s)
+                and (s.confirmed or s.id not in other)
                 and len(s.text.split()) >= 3]
         kept, used = [], 0
         for i in sorted(mine, key=lambda i: -len(segments[i].text)):  # short ones go first
@@ -345,10 +369,11 @@ def write_person(data: Path, cfg: TableConfig, runner: ClaudeRunner, who: str,
             sids[-1:])
     bar = Path(data) / "people" / "progress.json"
     for i, sid in enumerate(sids):
-        _save(bar, {"share": i / (len(sids) + 1)})
+        _bar(bar, i / (len(sids) + 1))
         read_context(Session(Path(data) / "sessions" / sid), cfg, runner)
-    _save(bar, {"share": len(sids) / (len(sids) + 1)})
-    text, where = _their_lines(data, sids, who, cfg)
+    _bar(bar, len(sids) / (len(sids) + 1))
+    here = sessions_with(data, cfg, who)
+    text, where = _their_lines(data, [s for s in sids if s in here] or sids, who, cfg)
     if not where:
         raise RuntimeError(f"There are no clear lines from {who} there yet.")
     got = None

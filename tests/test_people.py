@@ -105,3 +105,33 @@ def test_only_a_game_is_asked_for_players():
     meeting = context_prompt(segs, 0, 0, TableConfig(kind="meeting", host="Dana", players={"Robin": ""}))
     assert "work meeting" in meeting and "player" not in meeting and "plays" not in meeting
     assert "do not list lines by Dana" in context_prompt(segs, 0, 0, CFG)
+
+
+def test_a_write_up_leaves_out_stray_lines(data):
+    add(data, "s03", *["Dana"] * 30, "Robin", "Robin")  # Robin was not there: two wrong matches
+    read_context(Session(data / "sessions" / "s04"), CFG, said((1, "Sam", 95), (3, "Sam", 60)))
+    seen = []
+
+    def runner(prompt):
+        if "LINES:" not in prompt:
+            return "[]"
+        seen.append(prompt)
+        return json.dumps({"story": [{"text": "Rowed.", "refs": ["n1"]}], "play": []})
+    write_person(data, CFG, runner, "Robin", everything=True)
+    assert "Session 3" not in seen[0] and "Session 4" in seen[0]
+    assert "| line 1 has" not in seen[0] and "| line 3 has" in seen[0]
+    got = page(data, "Robin")
+    assert got["lines"] == 32 and {v["session"] for v in got["voice"]} == {"s04"}
+
+
+def test_a_locked_progress_file_does_not_stop_a_write_up(data, monkeypatch):
+    import tablescribe.people as people
+    save = people._save
+
+    def locked(path, d):
+        if path.name == "progress.json":
+            raise PermissionError("in use")
+        save(path, d)
+    monkeypatch.setattr(people, "_save", locked)
+    reply = json.dumps({"story": [{"text": "Rowed.", "refs": ["n1"]}], "play": []})
+    assert write_person(data, CFG, lambda p: reply if "LINES:" in p else "[]", "Robin")["story"]

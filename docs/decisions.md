@@ -68,7 +68,7 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **The words are a second witness, not a second score.** Claude reads a transcript with no names on it and points only at lines whose words show who is talking. On two sessions with 19 of these lines known by ear, it was right on 15, never named the wrong person, and in the other 4 more than one person was talking. Where one clear voice was heard, the two agreed on 58 of 62. That is too few to turn into a percentage, so the page shows the evidence instead. Asked about everyone, nine in ten of the lines it found in a game were the DM's, so there it looks for players only. Where voice and words disagree, the user is asked.
 
-**A write-up is about what someone does.** Claude is told to describe how a person takes part, never what they are like, and a point that cites no real line is dropped.
+**A write-up is about what someone does.** Claude is told to describe how a person takes part, never what they are like, and a point that cites no real line is dropped. It leaves out sessions where they have under 15 clear lines, which are more likely wrong matches than a short visit, and lines whose words clearly show someone else. Without this, one player's story began three sessions before they joined.
 
 **Volume is levelled per person, not per clip.** Each voice is measured once over about 40 clear lines and moved toward one level, at most 9 dB, so a whisper still sounds like one. A limiter keeps peaks from clipping. Only the clip that is played changes, never the recording.
 
