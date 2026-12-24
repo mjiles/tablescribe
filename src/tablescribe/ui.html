@@ -107,6 +107,7 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .spot { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .spot th, .spot td { padding: 7px 14px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
 .spot th { font-weight: 620; }
+.spot thead th:last-child { white-space: normal; min-width: 90px; }
 .spot td small { display: block; color: var(--soft); }
 .spot .low { color: var(--doubt); font-weight: 650; }
 .spot button.plain { padding: 0; }
@@ -689,7 +690,7 @@ function drawSpotlight({sessions, quiet}) {
       : [el("p", {class: "recap"}, "Nobody stands out as quiet in the last few sessions.")]),
     el("h3", {}, "Session by session"),
     el("div", {class: "scroll"}, el("table", {class: "spot"},
-      el("thead", {}, el("tr", {}, el("th", {}, "Session"), el("th", {}, "DM"), ...who.map(p => el("th", {}, state.characters[p])), el("th", {}, "Your longest stretch"))),
+      el("thead", {}, el("tr", {}, el("th", {}, "Session"), el("th", {}, "DM"), ...who.map(p => el("th", {}, state.characters[p])), el("th", {}, "Longest DM stretch"))),
       el("tbody", {}, ...sessions.map(s => el("tr", {}, el("th", {}, String(s.number)), el("td", {}, s.dm + "%"), ...who.map(p => cell(s, p)),
         el("td", {}, s.monologue && el("button", {class: "plain", title: "Go to this moment", onclick: guard(() => goTo(s.monologue.session, s.monologue.start))}, clock(s.monologue.seconds)))))))),
     el("p", {class: "hint"}, "Each player's number is their share of the players' in-character talk. Minutes quiet is the longest stretch of play without a line that could be theirs; breaks and table talk do not count. DM is your share of everyone's in-game talk. The names are my best guesses, so trust the pattern more than one number.")];

@@ -15,27 +15,26 @@ class Transcriber(Protocol):
         ...
 
 
-PROMPT_MAX_WORDS = 150  # whisper keeps only the last ~223 prompt tokens
+# The model writes in the style of the text it is shown. These sentences keep it on
+# ordinary punctuation and capitals, and stop it leaving words out.
+STYLE = "Okay, so what do you do? I look around. Yeah, that's fair."
+NAMES_CHARS = 430  # about 150 of the 223 tokens that fit, leaving room for STYLE
 
 
-def glossary_prompt(names: list[str], first: list[str] = (),
-                    max_words: int = PROMPT_MAX_WORDS) -> str | None:
-    """initial_prompt text that biases spelling toward the glossary names.
+def listen_for(names: list[str], limit: int = NAMES_CHARS) -> str:
+    """The text shown to the model before every stretch: names, then the style to use.
 
-    `first` (the player characters' names) go in before the rest; names are added
-    in order until the next would pass max_words, so whisper never silently drops
-    the front of an over-long prompt."""
+    Names go in as given until the next would not fit; the model would cut an
+    over-long text at its end, and lose the style first."""
     out: list[str] = []
-    words = 0
-    for n in dict.fromkeys([*first, *names]):
-        k = len(n.split())
-        if not k:
-            continue
-        if words + k > max_words:
+    size = 0
+    for n in dict.fromkeys(n.strip() for n in names):
+        size += len(n) + 2
+        if size > limit:
             break
-        out.append(n)
-        words += k
-    return ", ".join(out) if out else None
+        if n:
+            out.append(n)
+    return f"{', '.join(out)}. {STYLE}" if out else STYLE
 
 
 def transcribe(wav: Path, duration: float, chunk_dir: Path, t: Transcriber,
@@ -68,11 +67,11 @@ def transcribe(wav: Path, duration: float, chunk_dir: Path, t: Transcriber,
 
 class FasterWhisperTranscriber:
     def __init__(self, model: str = "large-v3-turbo", beam_size: int = 5,
-                 initial_prompt: str | None = None):
+                 names: list[str] = ()):
         self.model_name = model
         self._model = None  # loaded on first use, not at construction
         self.beam_size = beam_size
-        self.initial_prompt = initial_prompt
+        self.listen_for = listen_for(names)
 
     def transcribe_span(self, wav: Path, start: float, end: float) -> list[Word]:
         if self._model is None:
@@ -82,6 +81,8 @@ class FasterWhisperTranscriber:
         segments, _info = self._model.transcribe(
             samples, language="en", beam_size=self.beam_size,
             word_timestamps=True, vad_filter=True,
-            initial_prompt=self.initial_prompt)
+            # Shown before every 30 seconds. The model's own last words are not: one
+            # stretch without punctuation would spread over the next ten minutes.
+            hotwords=self.listen_for, condition_on_previous_text=False)
         return [Word(start + w.start, start + w.end, w.word.strip(), float(w.probability))
                 for seg in segments for w in (seg.words or [])]

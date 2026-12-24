@@ -111,7 +111,7 @@ def test_all_known_is_ready(tmp_path, src):
 
 def test_default_models_wires_glossary_without_loading(monkeypatch):
     t, d, e = pipeline.default_models(CFG, "tok")
-    assert t.initial_prompt == "Orc, Elf, Zorp"  # PC names first
+    assert t.listen_for.startswith("Orc, Elf, Zorp. ")  # PC names first
     assert t._model is None and d.token == "tok" and e.token == "tok"
 
 

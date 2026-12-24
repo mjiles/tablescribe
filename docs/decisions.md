@@ -52,7 +52,15 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **No telemetry.** pyannote 4.x sends usage metrics to its own server by default. tablescribe turns that off (`PYANNOTE_METRICS_ENABLED=false`, plus `HF_HUB_DISABLE_TELEMETRY=1`) before the models load.
 
-**Glossary prompt.** whisper keeps only the last ~223 tokens of its prompt, so the glossary prompt starts with the player characters' names and stops at 150 words. The role pass may swap a word for a glossary name only when the two are spelled alike.
+**Tell the transcriber what to listen for, before every 30 seconds.** It is shown the characters, the names said most in past sessions, and three plainly punctuated sentences. It is not shown its own last words. It used to be, and it copied their style: one stretch without punctuation, or With Every Word Capitalized, spread until the next 10-minute chunk, and 281 of 1,520 minutes were affected. Only turning the copying off lost about a fifth of the words on one stretch; the example sentences brought them back. Everyday words in the glossary are left out of the list. The role pass may still swap a word for a glossary name only when the two are spelled alike.
+
+**Redo only what is broken.** `rewords` finds those stretches in a finished session and writes only them down again. Lines the user checked, answer key lines and every line outside keep their words and voiceprints. A redo with clearly fewer words than before is refused.
+
+**Two writers, one transcript.** A finish can take minutes, and the user may correct lines meanwhile. Before each save the finish reads the transcript again, and a line the user changed wins.
+
+**Reports use many lines, never one.** Names are a guess, so the spotlight report counts a player's share only on clear one-person lines, but ends a quiet gap at any line that might be theirs. Gaps run on game time, so breaks and table talk make nobody look quiet.
+
+**The brief points at its sources.** Claude takes notes on each recording (kept until that transcript changes), then turns all notes into one page. A point that cites no real line is dropped.
 
 **Uncertainty is shown, never guessed.** Unknown voices stay `Unknown voice`. Overlap is `[crosstalk]`. A close call between two people is `[unclear: A or B]`.
 

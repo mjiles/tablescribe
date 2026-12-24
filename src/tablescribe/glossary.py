@@ -8,9 +8,9 @@ from pathlib import Path
 from tablescribe.config import TableConfig
 from tablescribe.models import load_segments
 from tablescribe.send import session_number
+from tablescribe.transcribe import NAMES_CHARS
 
 SKIP_DIRS = {".obsidian"}
-NAMES_CHARS = 430  # about 150 of the ~220 tokens the transcriber has room for
 ORDINARY = 0.5     # heard in lower case this often: a word, not a name
 _WORD = re.compile(r"[A-Za-z][A-Za-z'\u2019-]*")
 

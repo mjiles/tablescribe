@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from tablescribe.models import Word, save_json
-from tablescribe.transcribe import glossary_prompt, transcribe
+from tablescribe.transcribe import (NAMES_CHARS, STYLE, FasterWhisperTranscriber,
+                                    listen_for, transcribe)
 from tests.fakes import FakeTranscriber
 
 
@@ -66,16 +67,26 @@ def test_last_chunk_is_clamped_to_duration(tmp_path):
     assert t.calls == [(0, 600), (595, 1195), (1190, 1500)]
 
 
-def test_glossary_prompt():
-    assert glossary_prompt(["Aria", "Colm"]) == "Aria, Colm"
-    assert glossary_prompt([]) is None
+def test_names_come_first_and_the_style_is_never_cut():
+    assert listen_for([]) == STYLE
+    many = listen_for(["Thistle", "Brom", "Thistle"] + [f"Name{i} Of Place" for i in range(200)])
+    assert many.startswith("Thistle, Brom, Name0 Of Place, ") and many.endswith(". " + STYLE)
+    assert len(many) <= NAMES_CHARS + len(STYLE) + 2
 
 
-# ---- I7: whisper keeps only the last ~223 prompt tokens, so the prompt is capped ----
+def test_the_model_never_copies_its_own_last_words(tmp_path):
+    import numpy as np
+    import soundfile as sf
+    sf.write(tmp_path / "a.wav", np.zeros(16000, dtype="float32"), 16000)
+    seen = {}
 
-def test_glossary_prompt_puts_pc_names_first_and_caps_words():
-    many = [f"Name{i} Of Place" for i in range(200)]  # 600 words
-    p = glossary_prompt(many + ["Grimsby"], first=["Thistle", "Brom"])
-    assert p.startswith("Thistle, Brom, ")
-    assert len(p.replace(",", " ").split()) <= 150
-    assert glossary_prompt(["Grimsby", "Thistle"], first=["Thistle"]) == "Thistle, Grimsby"
+    class Model:
+        def transcribe(self, samples, **kw):
+            seen.update(kw)
+            return [], None
+
+    t = FasterWhisperTranscriber(names=["Grimsby"])
+    t._model = Model()
+    assert t.transcribe_span(tmp_path / "a.wav", 0, 1) == []
+    assert seen["condition_on_previous_text"] is False
+    assert seen["hotwords"] == "Grimsby. " + STYLE and "initial_prompt" not in seen

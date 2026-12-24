@@ -94,6 +94,10 @@ tablescribe name s04 --clips 10                 # spot check: offer 10 clips eve
 tablescribe finish s04                          # add roles, write labeled.md and labeled.json (--anyway continues even if voices are missing)
 tablescribe review s04                          # listen to flagged moments and correct them
 tablescribe split s04                           # cut lines where the speaker changes, in a session processed before this existed (--undo puts them back)
+tablescribe rewords s04                         # write down again the stretches that lost their punctuation; your corrections stay
+tablescribe spotlight                           # who had the spotlight in each session, and who has been quiet lately
+tablescribe brief                               # before you play: open promises and questions, from every session (text only, to Claude)
+tablescribe backup --to E:/backups              # zip up names, answers and transcripts, not the recordings
 tablescribe send s04                            # save the transcript as a note in your Obsidian vault (text only)
 tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)
 tablescribe gold s04 --from 12:00 --to 18:00   # label a stretch by ear, blind, as an answer key

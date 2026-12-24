@@ -20,8 +20,7 @@ from tablescribe.models import Segment, load_segments, load_turns, load_words, s
 from tablescribe.output import to_json, to_markdown
 from tablescribe import roles
 from tablescribe.roles import UNCLEAR, ClaudeRunner, assign_roles
-from tablescribe.transcribe import (FasterWhisperTranscriber, Transcriber,
-                                    glossary_prompt, transcribe)
+from tablescribe.transcribe import FasterWhisperTranscriber, Transcriber, transcribe
 from tablescribe.several import apply_several, find_several, load_chances
 from tablescribe.split import split_session
 from tablescribe.voices import VoiceLibrary, apply_matches
@@ -47,10 +46,11 @@ class RunResult:
     ready_for_roles: bool
 
 
-def default_models(cfg: TableConfig, token: str, names: list[str] | None = None) -> tuple[Transcriber, Diarizer, Embedder]:
-    """Real models, glossary wired into the transcriber. Nothing loads until first use."""
-    prompt = glossary_prompt(cfg.glossary, first=list(cfg.players.values()))
-    return (FasterWhisperTranscriber(initial_prompt=prompt),
+def default_models(cfg: TableConfig, token: str,
+                   names: list[str] | None = None) -> tuple[Transcriber, Diarizer, Embedder]:
+    """Real models; the transcriber listens for `names`, or else for the characters and
+    the glossary as written. Nothing loads until first use."""
+    return (FasterWhisperTranscriber(names=names or [*cfg.players.values(), *cfg.glossary]),
             PyannoteDiarizer(token), PyannoteEmbedder(token))
 
 
