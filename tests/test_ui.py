@@ -555,3 +555,15 @@ def test_backups_are_made_while_the_page_is_open(app):
     stop.set()
     keep_backups(app.data, app.data / "none.toml", stop)
     assert len(list(default_folder(app.data).glob("*.zip"))) == 1
+
+
+def test_search_finds_lines_in_every_session(app, web):
+    make_session(app.data, "s05", [seg(0, 1.0, "Sam", role="pc:Brindle"), seg(1, 5.0, None, flags=["unknown-voice"])])
+    status, out = web("GET", "/api/search?q=words&who=&order=oldest")
+    got = json.loads(out)
+    assert status == 200 and [m["title"] for m in got["moments"]] == ["Session 4", "Session 5"]
+    line = got["moments"][1]["lines"][0]
+    assert line["who"] == ["Sam"] and line["role"] == "Brindle" and line["marks"] == [[0, 5]]
+    assert got["moments"][1]["lines"][1]["note"] == "Not sure who"
+    assert json.loads(web("GET", "/api/search?q=words&who=Sam")[1])["total"] == 2
+    assert json.loads(web("GET", "/api/search")[1])["total"] == 0

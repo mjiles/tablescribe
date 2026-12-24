@@ -1,5 +1,5 @@
-"""The `tablescribe` command line: run, name, review, finish, summary, brief, spotlight, send,
-ui, batch, rewords, backup, glossary, gold, eval."""
+"""The `tablescribe` command line: run, name, review, finish, summary, brief, spotlight, search,
+send, ui, batch, rewords, backup, glossary, gold, eval."""
 from __future__ import annotations
 
 import os
@@ -409,6 +409,25 @@ def spotlight(data: Path = DataOpt, table: Path = TableOpt) -> None:
     for q in got["quiet"]:
         typer.echo(f"Quiet lately: {q['character']}, {q['part']}% of an even share over "
                    f"{q['sessions']} sessions.")
+
+
+@app.command()
+@_guard
+def search(words: str, who: str = typer.Option("", help="Only lines said by this person."),
+           data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Find words in every finished session. Nothing leaves this computer."""
+    from tablescribe.output import to_markdown
+    from tablescribe.search import Library
+
+    ctx = _ctx(data, table)
+    got = Library(ctx.data, ctx.cfg.part_order).search(words, who)
+    for m in got.moments:
+        typer.echo(f"\n{m.session}")
+        typer.echo(to_markdown([s for s, _ in m.lines]).strip())
+    typer.echo(f"\nMoments: {got.total}. Recordings: {got.sessions}." if got.total else "Nothing found.")
+    if got.alike:
+        typer.echo("Maybe misheard: " + ", ".join(a["word"] for a in got.alike)
+                   + ". Search either spelling like this: name/spelling")
 
 
 @app.command()

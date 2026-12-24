@@ -437,6 +437,8 @@ def test_table_commands_report_plainly(env):
     assert "Backup: " in r["backup"] and "Nothing changed" in r["again"]
     assert "Session 4: DM" in r["spotlight"]
     assert "0 bad stretches" in r["rewords"]
+    assert "Recordings: 1." in r["search"] and "s04" in r["search"]
+    assert "Nothing found" in r["nowhere"]
 
 
 def _invoke_all(env):
@@ -445,4 +447,5 @@ def _invoke_all(env):
     run("run", str(m4a), "--session", "s04")
     usb = str(env["tmp"] / "usb")
     return {"backup": run("backup", "--to", usb), "again": run("backup", "--to", usb),
-            "spotlight": run("spotlight"), "rewords": run("rewords", "s04")}
+            "spotlight": run("spotlight"), "rewords": run("rewords", "s04"),
+            "search": run("search", "W1"), "nowhere": run("search", "zeppelin")}

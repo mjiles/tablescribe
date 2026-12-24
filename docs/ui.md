@@ -16,6 +16,7 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 - Lists the few lines most worth an answer (below), and matches the session again with what it learned from them.
 - Collects clips of how the DM played each character, to hear before a session. Pin the best ones, and join two names for one character.
 - **For the DM**, across all sessions: a brief to read before playing (open promises and questions, each character's last big moment, what NPCs have told the party), and a spotlight report (each player's share, longest quiet stretch, longest stretch of the DM talking). Everything links to the line it came from.
+- **Search every session**: a name or a few words, with who said each line and a click to hear it. It offers likely mishearings of a name, and everything the DM said as a character. It runs on this computer.
 - Backs up names, answers and transcripts when it opens and every few hours, if something changed. The newest 10 zips are kept in `tablescribe-backups`, next to the project folder. They are on the same disk, so copy one to a USB drive now and then (`tablescribe backup --to`).
 - Adds a recording, shows progress, and resumes after an interruption.
 - Saves a session to an Obsidian vault as one note, when a folder is set in `table.toml`.

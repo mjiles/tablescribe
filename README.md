@@ -95,6 +95,7 @@ tablescribe finish s04                          # add roles, write labeled.md an
 tablescribe review s04                          # listen to flagged moments and correct them
 tablescribe split s04                           # cut lines where the speaker changes, in a session processed before this existed (--undo puts them back)
 tablescribe rewords s04                         # write down again the stretches that lost their punctuation; your corrections stay
+tablescribe search "old library"                # find words in every session; Karl/Carl finds either spelling
 tablescribe spotlight                           # who had the spotlight in each session, and who has been quiet lately
 tablescribe brief                               # before you play: open promises and questions, from every session (text only, to Claude)
 tablescribe backup --to E:/backups              # zip up names, answers and transcripts, not the recordings

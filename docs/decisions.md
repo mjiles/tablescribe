@@ -60,6 +60,8 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **Reports use many lines, never one.** Names are a guess, so the spotlight report counts a player's share only on clear one-person lines, but ends a quiet gap at any line that might be theirs. Gaps run on game time, so breaks and table talk make nobody look quiet.
 
+**Search says what it is guessing.** Lines are short, so the words of a search only have to be said within 20 seconds of each other. Made-up names get misheard, so similar spellings are offered with their counts, but added only when clicked. No index file: reading every transcript takes about a second, once.
+
 **The brief points at its sources.** Claude takes notes on each recording (kept until that transcript changes), then turns all notes into one page. A point that cites no real line is dropped.
 
 **Uncertainty is shown, never guessed.** Unknown voices stay `Unknown voice`. Overlap is `[crosstalk]`. A close call between two people is `[unclear: A or B]`.

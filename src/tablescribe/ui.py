@@ -39,6 +39,7 @@ from tablescribe.pipeline import Settings, load_embeddings, load_short, readines
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
 from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
+from tablescribe.search import Library
 from tablescribe.send import SendError, parts_of, send, session_number
 from tablescribe.several import load_chances
 from tablescribe.spotlight import report
@@ -136,6 +137,7 @@ class App:
         self.data, self.cfg, self.lib = Path(data), cfg, lib
         self.members = table_members(cfg)
         self.jobs = Jobs(self.data, table)
+        self.library = Library(self.data, cfg.part_order)
         self.lock = threading.RLock()
         self._open: dict[str, _Open] = {}
         self._naming: dict[str, _Naming] = {}
@@ -517,6 +519,14 @@ class App:
             raise Problem("There is no finished session yet.")
         return self._start(BRIEF, ["brief"])
 
+    def search(self, text: str, who: str = "", oldest_first: bool = False) -> dict:
+        got = self.library.search(text[:200], who, oldest_first)
+        return {"total": got.total, "sessions": got.sessions, "alike": got.alike, "voices": got.voices,
+                "moments": [{"session": m.session, "title": title_for(m.session), "lines": [
+                    {"start": s.start, "end": s.end, "text": s.text, "marks": marks,
+                     "who": _who(s), "role": _role(s), "note": _note(s)}
+                    for s, marks in m.lines]} for m in got.moments]}
+
     # ---- character voices ----
 
     def characters(self) -> dict:
@@ -792,6 +802,10 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             if parts in (["api", "characters"], ["api", "table"]):
                 with app.lock:
                     out = app.characters() if parts[1] == "characters" else app.table()
+                return self._json(out)
+            if parts == ["api", "search"]:
+                with app.lock:
+                    out = app.search(q.get("q", ""), q.get("who", ""), q.get("order") == "oldest")
                 return self._json(out)
             if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
                 sid, what = parts[2:]

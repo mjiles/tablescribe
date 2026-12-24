@@ -103,6 +103,12 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .point p { margin: 0; font: 16.5px/1.5 "Sitka Text", Georgia, serif; }
 .point p b { font: 620 15px "Segoe UI", sans-serif; }
 .point button.plain { padding: 1px 0; margin-right: 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+mark { background: var(--tint); color: inherit; font-weight: 650; border-radius: 3px; box-shadow: 0 0 0 2px var(--tint); }
+.moment { margin: 0 0 14px -12px; padding: 0 0 4px; border-bottom: 1px solid var(--line); }
+.moment > .plain { margin-left: 6px; }
+.offers { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 10px; }
+.offers button { padding: 3px 10px; font-size: 14px; }
+.tools select { font: inherit; color: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .scroll { overflow-x: auto; }
 .spot { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .spot th, .spot td { padding: 7px 14px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
@@ -156,6 +162,7 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
   <nav aria-label="Sessions">
     <h1>tablescribe</h1>
     <button class="main" id="add">Add a recording</button>
+    <button id="hunt">Search every session</button>
     <button id="table">For the DM</button>
     <button id="voices">Character voices</button>
     <ul id="sessions"></ul>
@@ -182,7 +189,8 @@ const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
-const VOICES = "~voices", TABLE = "~table";
+const VOICES = "~voices", TABLE = "~table", SEARCH = "~search";
+let hunt = {text: "", who: "", name: "", order: "newest", scroll: 0};  // kept, so results are still there on return
 let tab = "lines", brief = null;
 let onlyDoubt = false, query = "", drafts = new Map(), sending = null, saving = false, waiting = [], outcome = null;
 
@@ -237,7 +245,7 @@ function about(s) {
           naming: "Needs names for voices", ready: "Ready to write up", paused: "Not finished"}[s.state];
 }
 function drawList() {
-  for (const [id, name] of [["voices", VOICES], ["table", TABLE]])
+  for (const [id, name] of [["voices", VOICES], ["table", TABLE], ["hunt", SEARCH]])
     current === name ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
   const keep = document.activeElement?.dataset?.sid;
   $("sessions").replaceChildren(...state.sessions.map(s => {
@@ -261,14 +269,16 @@ async function refresh(data) {
 async function go(sid) {
   if (sid === current) return;
   stopSound();
+  if (view === SEARCH) hunt.scroll = main.scrollTop;
   current = sid; script = null; openId = null; outcome = null; waiting = []; drafts.clear(); query = ""; view = ""; tab = "lines"; brief = null;
   history.replaceState(null, "", "#" + sid);
-  drawList(); await guard(show)(); main.scrollTop = 0;
+  drawList(); await guard(show)(); main.scrollTop = sid === SEARCH ? hunt.scroll : 0;
 }
 
 /* Redraw only when the kind of screen changes, so polling never disturbs typing. */
 async function show() {
   if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices((await api("characters")).characters); } return; }
+  if (current === SEARCH) { if (view !== SEARCH) { view = SEARCH; await drawSearch(); } return; }
   if (current === TABLE) {
     if (!["brief", "spot"].includes(tab)) tab = "brief";
     const want = `${TABLE}:${tab}:${state.brief.busy}:${state.brief.error}`;
@@ -696,6 +706,74 @@ function drawSpotlight({sessions, quiet}) {
     el("p", {class: "hint"}, "Each player's number is their share of the players' in-character talk. Minutes quiet is the longest stretch of play without a line that could be theirs; breaks and table talk do not count. DM is your share of everyone's in-game talk. The names are my best guesses, so trust the pattern more than one number.")];
 }
 $("table").onclick = () => go(TABLE);
+
+/* ---- search every session ---- */
+function marked(text, marks) {
+  const out = []; let at = 0;
+  for (const [a, b] of marks) { out.push(text.slice(at, a), el("mark", {}, text.slice(a, b))); at = b; }
+  return [...out, text.slice(at)];
+}
+async function drawSearch() {
+  const box = el("input", {type: "search", placeholder: "A name or a few words", "aria-label": "Search every session", autocomplete: "off"});
+  const who = el("select", {"aria-label": "Who said it"}), order = el("select", {"aria-label": "Order"},
+    el("option", {value: "newest"}, "Newest first"), el("option", {value: "oldest"}, "Oldest first"));
+  const info = el("span", {class: "hint", role: "status"}), list = el("div", {class: "page"});
+  let asked = 0, wait;
+  const people = () => {
+    who.replaceChildren(el("option", {value: ""}, "Anyone"), ...state.people.map(p => el("option", {value: p}, p)),
+      ...(hunt.name ? [el("option", {value: "npc:" + hunt.name}, `You as ${hunt.name}`)] : []));
+    who.value = hunt.who;
+  };
+  const run = guard(async () => {
+    clearTimeout(wait);
+    const mine = ++asked;
+    if (!hunt.text.trim() && !hunt.who.startsWith("npc:")) {
+      info.textContent = "";
+      list.replaceChildren(el("p", {class: "recap"}, "Find every time something was said, in all your sessions."),
+        el("p", {class: "hint"}, "Several words are found when they are said close together. Put words in \u201Cquotes\u201D to find them in that order."));
+      return;
+    }
+    const got = await api("search?" + new URLSearchParams({q: hunt.text, who: hunt.who, order: hunt.order}));
+    if (mine !== asked || current !== SEARCH) return;  // a later search has started
+    info.textContent = got.total ? `${got.total} ${got.total === 1 ? "moment" : "moments"} in ${got.sessions} ${got.sessions === 1 ? "recording" : "recordings"}` : "";
+    list.replaceChildren(...results(got).filter(Boolean));
+  });
+  const set = change => { Object.assign(hunt, change, {scroll: 0}); box.value = hunt.text; people(); main.scrollTop = 0; return run(); };
+  const results = got => {
+    const voices = hunt.who ? [] : got.voices, out = [
+      voices.length > 0 && el("div", {class: "offers"}, el("span", {class: "hint"}, "Hear what they said:"), ...voices.map(v =>
+        el("button", {onclick: () => set({text: "", who: "npc:" + v.name, name: v.name})}, `${v.name} (${v.count} ${v.count === 1 ? "line" : "lines"})`))),
+      got.alike.length > 0 && el("div", {class: "offers"}, el("span", {class: "hint"}, "Maybe misheard. Add:"), ...got.alike.map(a =>
+        el("button", {title: `Also find "${a.word}"`, onclick: () => set({text: withSpelling(hunt.text, a)})}, `${a.word} (${a.count})`)))];
+    if (!got.total) out.push(el("p", {}, hunt.who ? "Nothing found from them. Try \u201CAnyone\u201D." : "Nothing found. Try fewer words, or just the start of a name."));
+    let title = null;
+    for (const m of got.moments) {
+      if (m.title !== title) out.push(el("h3", {}, title = m.title));
+      const box = el("div", {class: "moment"}, ...m.lines.map(l => {
+        const names = el("b"); (l.who.length ? l.who : ["Unknown voice"]).forEach((p, i) => names.append(i ? ", " : "", el("span", {style: `color:${color(p)}`}, p)));
+        const row = el("button", {class: "row", title: "Listen", onclick: () => playingRow === row ? stopSound() : play(l, false, row, m.session)},
+          el("span", {class: "time"}, "\u25B6\uFE0E " + clock(l.start)),
+          el("span", {class: "who"}, names, l.role && el("small", {}, l.role), l.note && el("small", {class: "doubt"}, l.note)),
+          el("span", {class: "words"}, ...marked(l.text, l.marks)));
+        return row; }),
+        el("button", {class: "plain", onclick: guard(() => goTo(m.session, m.lines[0].start))}, "Open in transcript"));
+      out.push(box);
+    }
+    if (got.total > got.moments.length) out.push(el("p", {class: "hint"}, `Showing the first ${got.moments.length}. Add a word to narrow it down.`));
+    return out;
+  };
+  box.value = hunt.text; people(); order.value = hunt.order;
+  box.oninput = () => { hunt.text = box.value; hunt.scroll = 0; clearTimeout(wait); wait = setTimeout(run, 200); };
+  who.onchange = () => set({who: who.value});
+  order.onchange = () => set({order: order.value});
+  main.replaceChildren(el("header", {}, el("h2", {}, "Search every session"), el("div", {class: "tools"}, box, who, order, info)), list);
+  box.focus(); await run();
+}
+/* "Karl" becomes "Karl/carl": either will do. */
+function withSpelling(text, {word, for: said}) {
+  return text.split(/(\s+)/).map(w => w.toLowerCase().split("/").some(x => x.replace(/['\u2019]s$/, "").replace(/[^\p{L}\p{N}'\u2019]/gu, "") === said) ? `${w}/${word}` : w).join("");
+}
+$("hunt").onclick = () => go(SEARCH);
 
 /* ---- character voices ---- */
 function drawVoices(all, openName = null) {
