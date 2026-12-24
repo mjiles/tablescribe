@@ -72,7 +72,8 @@ class Jobs:
         return [sys.executable, "-c", _CODE, *args,
                 "--data", str(self.data), "--table", str(self.table)]
 
-    def start(self, sid: str, args: list[str]) -> None:
+    def start(self, sid: str, args: list[str], name: str | None = None) -> None:
+        """`name` goes last, after "--", so a name is never taken for an option."""
         if self.current():
             raise RuntimeError("Another recording is being processed. Try again when it is done.")
         self.failed.pop(sid, None)
@@ -82,7 +83,7 @@ class Jobs:
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         with open(self._log, "wb") as log:
             self._proc = subprocess.Popen(
-                self._command(args), stdin=subprocess.DEVNULL, stdout=log,
+                self._command(args) + (["--", name] if name else []), stdin=subprocess.DEVNULL, stdout=log,
                 stderr=subprocess.STDOUT, creationflags=flags,
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         try:

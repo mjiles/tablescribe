@@ -8,7 +8,7 @@ from tablescribe.config import TableConfig
 from tablescribe.models import Segment
 from tablescribe.roles import assign_roles, build_prompt
 
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle", "Sam": "Brom"},
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle", "Sam": "Brom"},
                   glossary=["Grimsby", "Thistle"])
 
 

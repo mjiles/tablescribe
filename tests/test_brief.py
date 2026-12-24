@@ -8,7 +8,7 @@ from tablescribe.brief import (as_text, is_outdated, load_brief, progress, recor
 from tablescribe.config import TableConfig
 from tablescribe.models import Segment, load_segments, save_json
 
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle"}, part_order=["s05-x", "s05"])
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle"}, part_order=["s05-x", "s05"])
 
 
 def add(data, sid, *texts):
@@ -82,3 +82,20 @@ def test_a_useless_answer_writes_no_brief(data):
     with pytest.raises(RuntimeError, match="Try again"):
         write_brief(data, CFG, lambda p: "I cannot do that.")
     assert load_brief(data) is None
+
+
+def test_a_meeting_gets_an_overview_without_game_words(tmp_path):
+    cfg, d = TableConfig(kind="meeting", host="Dana", players={"Robin": ""}), tmp_path / "data"
+    add(d, "s01", "We ship on Friday.")
+    add(d, "budget-review", "Who pays?")
+    seen = []
+
+    def claude(prompt):
+        seen.append(prompt)
+        if "TRANSCRIPT:" in prompt:
+            return json.dumps({"ending": "Done.", "decisions": [{"line": 0, "text": "a date"}]})
+        return json.dumps({"decisions": [{"text": "Ship Friday.", "refs": ["n1"]}]})
+    out = write_brief(d, cfg, claude)
+    assert len(out["of"]) == 2 and "## Decided" in as_text(out)
+    assert not re.search(r"\b(DM|NPC|player|game|character)s?\b", " ".join(seen).replace('"characters"', ""))
+    assert is_outdated(d, CFG, out)

@@ -9,7 +9,7 @@ def save(data, sid, text, heard=None):
 
 
 def test_names_people_say_come_first_and_everyday_words_stay_out(tmp_path):
-    cfg = TableConfig(dm="Dana", players={"Sam": "Brindle"},
+    cfg = TableConfig(kind="game", host="Dana", players={"Sam": "Brindle"},
                       glossary=["Aldous", "Grimsby", "Path", "Orla Fenwick", "Varnholt"])
     save(tmp_path, "s01", "Varnholt " * 3 + "Grimsby", "Varnholt " * 3 + "Grimsbee")
     save(tmp_path, "s02", "Orla Orla Orla Grimsby Grimsby Path path path the path")
@@ -19,5 +19,5 @@ def test_names_people_say_come_first_and_everyday_words_stay_out(tmp_path):
 
 
 def test_the_first_recording_uses_the_glossary_as_written(tmp_path):
-    cfg = TableConfig(dm="Dana", players={"Sam": "Brindle"}, glossary=["Varnholt", "Aldous"])
+    cfg = TableConfig(kind="game", host="Dana", players={"Sam": "Brindle"}, glossary=["Varnholt", "Aldous"])
     assert key_names(tmp_path, cfg) == ["Brindle", "Varnholt", "Aldous"]

@@ -20,7 +20,7 @@ def key_names(data: Path, cfg: TableConfig, but: str | None = None,
     """The names worth telling the transcriber about: the characters, then the glossary
     names said most in finished sessions, the latest counting most. A glossary entry
     that is really an everyday word ("Path") is left out, or it would be heard everywhere."""
-    pcs = list(dict.fromkeys(cfg.players.values()))
+    pcs = list(dict.fromkeys(c or p for p, c in cfg.players.items()))
     root = Path(data) / "sessions"
     texts, low, high = [], Counter(), Counter()
     for path in sorted(root.glob("*/labeled.json")):

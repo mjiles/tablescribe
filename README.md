@@ -1,20 +1,20 @@
 # tablescribe
 
-A local command-line tool that turns a one-phone recording of an in-person tabletop RPG session into a transcript labeled by person and role, with flags where it is not sure.
+A local command-line tool that turns a one-phone recording of a group in a room into a transcript labeled by who is talking, with flags where it is not sure. It works for conversations, meetings and interviews. For tabletop games it also tells narration, characters and table talk apart.
 
 Everything runs on a CPU-only Windows laptop. Audio never leaves the machine.
 
 ## The problem
 
-I record our sessions on one phone placed on the table. Speech-to-text gives me the words, but not who said them. Seven people share one microphone, they talk over each other, and the DM switches between narration and several NPCs. Session notes need to know whether the line was "Dana as Grimsby" or "Robin as Thistle", and a plain transcript cannot say.
+It began with my own tabletop game, recorded on one phone placed on the table. Speech-to-text gives me the words, but not who said them. Seven people share one microphone, they talk over each other, and the DM switches between narration and several characters. Session notes need to know whether the line was "Dana as Grimsby" or "Robin as Thistle", and a plain transcript cannot say.
 
 ## Who it is for
 
-Someone who records their own table with a phone, has a few recorded sessions, and is willing to spend about an hour teaching the tool the voices at the table. Players do nothing. The person running the tool names voices and reviews flagged moments.
+Someone who records the same group more than once with a phone, and is willing to spend about an hour teaching the tool their voices. The others do nothing. The person running the tool names voices and reviews flagged moments.
 
 ## What you get
 
-A `labeled.md` file like this (invented names):
+A `labeled.md` file like this, from a game (invented names):
 
 ```
 [00:12:03] Dana — narration: The door groans open onto a flooded cellar.
@@ -33,16 +33,16 @@ Also `labeled.json` with the same data. Uncertainty is shown, never guessed: `Un
 2. Transcribe with faster-whisper (large-v3-turbo, CPU, int8), in chunks that resume after interruption.
 3. Find speech turns and overlap with pyannote (`speaker-diarization-community-1`), in 15-minute chunks that resume after interruption.
 4. Build a voiceprint for each segment (segments are at most 10 seconds long) and match it to voices you have named. Segments that match nobody stay `unknown`. Voiceprints are saved in batches, so this step resumes too.
-5. You name voices by ear until every table member has at least 5 clips and unknown speech is 20% or less.
-6. Add roles (narration, NPC, PC, out of character) with Claude Code in headless mode. It sees text only, with tools disabled and an empty working directory. Without Claude Code you get person labels only.
-7. Review flagged moments by ear, one question per line. Corrections teach the voice library (only from lines of at least 1 second). Answer `g` for someone not at the table: the line shows as `Guest` and teaches nothing.
+5. You name voices by ear until everyone in the group has at least 5 clips and unknown speech is 20% or less.
+6. For a game, add roles (narration, NPC, PC, out of character) with Claude Code in headless mode. It sees text only, with tools disabled and an empty working directory. Without Claude Code you get person labels only.
+7. Review flagged moments by ear, one question per line. Corrections teach the voice library (only from lines of at least 1 second). Answer `g` for someone outside the group: the line shows as `Guest` and teaches nothing.
 
 Why matching per segment instead of trusting the model's speaker groups: see [docs/decisions.md](docs/decisions.md). In short, the groups merged different people.
 
 ## Privacy
 
 - Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
-- The only thing that leaves the machine is transcript text, sent to Claude Code: for the roles, the shared-line check, a summary and the brief. Skip it by not installing Claude Code.
+- The only thing that leaves the machine is transcript text, sent to Claude Code: for the roles, the shared-line check, a summary, the overview and a write-up of a person. Skip it by not installing Claude Code.
 - The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
 - Models are downloaded from Hugging Face, once.
 - Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.
@@ -67,19 +67,19 @@ uv sync
 
 (`av<17` is pinned in `pyproject.toml` for compatibility.)
 
-4. Copy the example table file and fill in your own table:
+4. Open the page with `tablescribe ui` and fill in **Settings**: what you record and who is in the group. Or do it in a file:
 
 ```
 copy table.example.toml table.toml
 ```
 
-`table.toml` sets the DM, each player and their character, and a glossary of names (places, NPCs) that the role step may use to fix misspellings. `tablescribe glossary import <vault>` adds note names from an Obsidian vault. An optional `[obsidian]` section says where `tablescribe send` saves transcripts; `table.example.toml` shows it.
+`table.toml` sets the kind of group (`conversation`, `meeting`, `interview` or `game`), who is in it, and a glossary of names to listen for and spell right. Choices made in Settings are kept in `data/settings.json` and go on top of it. `tablescribe glossary import <vault>` adds note names from an Obsidian vault. An optional `[obsidian]` section says where `tablescribe send` saves transcripts; `table.example.toml` shows it.
 
 ## Commands
 
 `tablescribe` is not on your PATH by default. Either activate the environment once per shell (`C:\tsvenv\Scripts\Activate.ps1`) and use the commands below as written, or put `uv run` in front of each (for example `uv run tablescribe name s04`).
 
-The quickest way in is the browser page. It runs only on your computer: read a transcript, click a line to hear it, click who spoke. It can also write a session summary, point out the uncertain lines that matter, and play back how you voiced each character.
+The quickest way in is the browser page. It runs only on your computer: read a transcript, click a line to hear it, click who spoke. It can also write a summary, point out the uncertain lines that matter, show a page for each person, and play everyone back equally loud.
 
 ```
 tablescribe ui
@@ -96,8 +96,9 @@ tablescribe review s04                          # listen to flagged moments and 
 tablescribe split s04                           # cut lines where the speaker changes, in a session processed before this existed (--undo puts them back)
 tablescribe rewords s04                         # write down again the stretches that lost their punctuation; your corrections stay
 tablescribe search "old library"                # find words in every session; Karl/Carl finds either spelling
-tablescribe spotlight                           # who had the spotlight in each session, and who has been quiet lately
-tablescribe brief                               # before you play: open promises and questions, from every session (text only, to Claude)
+tablescribe spotlight                           # who talked how much in each session, and who has been quiet lately
+tablescribe person Robin                        # what one person did and how they take part (text only, to Claude; --all reads every session)
+tablescribe brief                               # where things stand, from every session (text only, to Claude)
 tablescribe backup --to E:/backups              # zip up names, answers and transcripts, not the recordings
 tablescribe send s04                            # save the transcript as a note in your Obsidian vault (text only)
 tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)

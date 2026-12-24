@@ -2,9 +2,16 @@ from pathlib import Path
 from tablescribe.config import load_table_config
 
 
-def test_config_maps_players_and_dm():
+def test_the_example_table_is_a_meeting():
     cfg = load_table_config(Path("table.example.toml"))
-    assert cfg.dm == "Dana" and cfg.players["Robin"] == "Thistle" and "Grimsby" in cfg.glossary
+    assert cfg.kind == "meeting" and cfg.host == "Dana" and cfg.players["Robin"] == ""
+
+
+def test_a_table_with_a_dm_is_a_game(tmp_path):
+    p = tmp_path / "t.toml"
+    p.write_text('dm = "Dana"\n[players]\nRobin = "Thistle"\n', encoding="utf-8")
+    cfg = load_table_config(p)
+    assert cfg.game and cfg.host == "Dana" and cfg.players == {"Robin": "Thistle"}
 
 
 def test_save_glossary_replaces_only_the_glossary(tmp_path):

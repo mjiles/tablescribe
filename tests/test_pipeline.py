@@ -10,7 +10,7 @@ from tablescribe.pipeline import Settings, finish_session, run_session
 from tablescribe.voices import VoiceLibrary
 from tests.fakes import FakeDiarizer, FakeEmbedder, FakeTranscriber, FlakyDiarizer
 
-CFG = TableConfig(dm="Dana", players={"Eli": "Orc", "Fay": "Elf"}, glossary=["Zorp"])
+CFG = TableConfig(kind="game", host="Dana", players={"Eli": "Orc", "Fay": "Elf"}, glossary=["Zorp"])
 N = 10  # one 1-second segment every 2 seconds
 
 
@@ -132,7 +132,7 @@ def test_rerun_after_naming_voices_becomes_ready(tmp_path, src):
 
 def test_dm_also_a_player_is_listed_once(tmp_path, src):
     t, d, e, lib, sess = _setup(tmp_path, [0] * N, enroll=False)
-    cfg = TableConfig(dm="Dana", players={"Dana": "Orc", "Eli": "Elf"})
+    cfg = TableConfig(kind="game", host="Dana", players={"Dana": "Orc", "Eli": "Elf"})
     res = run_session(src, sess, cfg, lib, t, d, e, Settings())
     assert sorted(res.missing_voices) == ["Dana", "Eli"]
 
@@ -248,7 +248,7 @@ def test_answer_given_while_finish_runs_is_kept(tmp_path):
                      source_text=f"words {i}") for i in range(3)]
     save_json(s.matched, lines)
     save_json(s.labeled_json, lines)
-    cfg = TableConfig(dm="Dana", players={"Sam": "Brindle"})
+    cfg = TableConfig(kind="game", host="Dana", players={"Sam": "Brindle"})
 
     def runner(prompt):  # the user answers on the page while Claude is thinking
         if "You label lines" not in prompt:

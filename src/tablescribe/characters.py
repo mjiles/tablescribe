@@ -13,12 +13,13 @@ CLIPS = 6
 
 
 def load_notes(data: Path) -> dict:
-    """The user's own choices: {"same": {name: other name}, "pins": [[session, start]]}."""
+    """The user's own choices: {"same": {name: other name}, "pins":
+    [[session, start]], "own": names that are nobody in the index}."""
     try:
         notes = json.loads((Path(data) / "characters.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         notes = {}
-    return {"same": dict(notes.get("same", {})), "pins": [list(p) for p in notes.get("pins", [])]}
+    return {"same": dict(notes.get("same", {})), "own": list(notes.get("own", [])), "pins": [list(p) for p in notes.get("pins", [])]}
 
 
 def save_notes(data: Path, notes: dict) -> None:

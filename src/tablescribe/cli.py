@@ -13,7 +13,8 @@ import typer
 
 from tablescribe.archive import Session
 from tablescribe.audio import play
-from tablescribe.config import TableConfig, load_table_config, save_glossary
+from tablescribe.config import TableConfig
+from tablescribe.settings import choose, load_config
 from tablescribe.evaluate import answer_key_ids, load_gold, score
 from tablescribe.gold import label_gold
 from tablescribe.glossary import import_vault_names, key_names
@@ -28,7 +29,7 @@ from tablescribe.voices import VoiceLibrary
 # Never show locals in tracebacks: they can hold the HF token.
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   pretty_exceptions_show_locals=False,
-                  help="Label tabletop-session recordings by person and role, locally.")
+                  help="Label recordings of a group by who is talking, locally.")
 glossary_app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False, help="Glossary of table names.")
 app.add_typer(glossary_app, name="glossary")
 
@@ -124,10 +125,17 @@ class Ctx:
         return Session(self.data / "sessions" / sid)
 
 
-def _ctx(data: Path, table: Path) -> Ctx:
-    if not Path(table).exists():
-        raise CliError(f"Table file not found: {table} (copy table.example.toml and edit it).")
-    return Ctx(Path(data), load_table_config(table), VoiceLibrary(Path(data) / "voices"))
+def _ctx(data: Path, table: Path, start: bool = False) -> Ctx:
+    """`start`: go on with nobody in the group yet, to set it up on the page."""
+    try:
+        cfg = load_config(data, table)
+    except (ValueError, OSError) as e:
+        raise CliError(f"{table} could not be read: {e}") from None
+    if not cfg.people and not start:
+        raise CliError(f"Nobody is in the group yet. Table file not found or empty: {table}. "
+                       "Copy table.example.toml and edit it, or run `tablescribe ui` and "
+                       "fill in Settings.")
+    return Ctx(Path(data), cfg, VoiceLibrary(Path(data) / "voices", cfg.people))
 
 
 def _existing(ctx: Ctx, sid: str, stage: str = "matched") -> Session:
@@ -166,7 +174,7 @@ def _guard(fn):
 # ---- session ids -----------------------------------------------------------
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_SESSION_NO = re.compile(r"session[\s_-]*(\d+)", re.I)
+_SESSION_NO = re.compile(r"(?:session|meeting|interview|recording)[\s_-]*(\d+)", re.I)
 _PART = re.compile(r"(?:(?<![a-z0-9])(?:part|pt|p)[\s_-]*(\d+)(?![a-z0-9])|\((\d+)\))", re.I)
 
 
@@ -214,7 +222,7 @@ def _process(m4a: Path, sid: str, ctx: Ctx, force: bool) -> None:
     sess = ctx.session(sid)
     if force:
         _reset(sess)
-    res = run_session(m4a, sess, ctx.cfg, ctx.lib, t, d, e, Settings())
+    res = run_session(m4a, sess, ctx.cfg, ctx.lib, t, d, e, Settings.of(ctx.cfg))
     typer.echo(f"[{sid}] matched; unknown share {res.unknown_share:.0%}.")
     if not res.ready_for_roles:
         _next_steps(sid, False, res, runner is not None)
@@ -255,9 +263,9 @@ def name(session: str,
         typer.echo(f"Skipping {len(exclude)} line(s) in this session's answer key (gold.json).")
     n = name_voices(segments, load_embeddings(sess), sess.audio, ctx.lib, ctx.cfg, io, player,
                     exclude=exclude, min_clips=clips, max_clips=max(40, clips))
-    rematch(sess, segments, ctx.lib, Settings())
+    rematch(sess, segments, ctx.lib, Settings.of(ctx.cfg))
     save_json(sess.matched, segments)
-    res = readiness(segments, ctx.cfg, ctx.lib, Settings())
+    res = readiness(segments, ctx.cfg, ctx.lib, Settings.of(ctx.cfg))
     typer.echo(f"Named {n} clip(s).")
     if res.ready_for_roles:
         typer.echo(f"Ready. Next: tablescribe finish {session}")
@@ -272,7 +280,7 @@ def finish(session: str, anyway: bool = typer.Option(False, "--anyway", help="Co
     """Add roles and write labeled.json / labeled.md."""
     ctx = _ctx(data, table)
     sess = _existing(ctx, session)
-    res = readiness(load_segments(sess.matched), ctx.cfg, ctx.lib, Settings())
+    res = readiness(load_segments(sess.matched), ctx.cfg, ctx.lib, Settings.of(ctx.cfg))
     if not res.ready_for_roles:
         what = []
         if res.missing_voices:
@@ -327,11 +335,11 @@ def split(session: str, undo: bool = typer.Option(False, "--undo", help="Put the
     else:
         _, _, e, *_ = build_deps(ctx.cfg)
         before = len(load_segments(sess.segments))
-        n = split_session(sess, ctx.lib, e, Settings().min_clips)
+        n = split_session(sess, ctx.lib, e, Settings.of(ctx.cfg).min_clips)
         typer.echo(f"Cut {n} of {before} lines.")
     if not undo:
         embed_short(sess, e)
-    match_session(sess, ctx.cfg, ctx.lib, Settings())
+    match_session(sess, ctx.cfg, ctx.lib, Settings.of(ctx.cfg))
     typer.echo(f"Next: tablescribe finish {session}")
 
 
@@ -368,13 +376,13 @@ def rewords(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
     if saved := make_backup(ctx.data, table):
         typer.echo(f"Backup: {saved}")
     t, _, e, *_ = build_deps(ctx.cfg, key_names(ctx.data, ctx.cfg, session))
-    got = redo_words(sess, ctx.lib, t, e, Settings().min_clips, Settings().chunk_s)
+    got = redo_words(sess, ctx.lib, t, e, Settings.of(ctx.cfg).min_clips, Settings.of(ctx.cfg).chunk_s)
     typer.echo(f"[{session}] {got.stretches} bad stretches, {got.refused} left as they were: "
                f"{got.old_lines} lines became {got.new_lines}. "
                f"Checked lines kept inside them: {got.kept_checked}.")
     if got.new_lines:
         embed_short(sess, e)
-        match_session(sess, ctx.cfg, ctx.lib, Settings())
+        match_session(sess, ctx.cfg, ctx.lib, Settings.of(ctx.cfg))
         typer.echo(f"Next: tablescribe finish {session}")
 
 
@@ -405,10 +413,11 @@ def spotlight(data: Path = DataOpt, table: Path = TableOpt) -> None:
     for s in got["sessions"]:
         who = ", ".join(f"{p['character']} {p['share']}% (longest gap {p['gap']} min)"
                         for p in s["players"])
-        typer.echo(f"Session {s['number']}: DM {s['dm']}% of the talking. {who}")
+        lead = f"{ctx.cfg.words.host} {s['dm']}% of the talking. " if ctx.cfg.game else ""
+        typer.echo(f"{s['name']}: {lead}{who}")
     for q in got["quiet"]:
         typer.echo(f"Quiet lately: {q['character']}, {q['part']}% of an even share over "
-                   f"{q['sessions']} sessions.")
+                   f"{q['sessions']} {ctx.cfg.words.many.lower()}.")
 
 
 @app.command()
@@ -446,6 +455,28 @@ def brief(data: Path = DataOpt, table: Path = TableOpt) -> None:
         raise CliError(str(e)) from None
 
 
+@app.command()
+@_guard
+def person(who: str, everything: bool = typer.Option(False, "--all", help="Read every recording, not only the latest."),
+           data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Write up one person from their lines (sends text only to Claude)."""
+    from tablescribe.people import write_person
+
+    ctx = _ctx(data, table)
+    if who not in ctx.cfg.people:
+        raise CliError(f"{who} is not in the group: {', '.join(ctx.cfg.people)}")
+    _, _, _, runner, *_ = build_deps(ctx.cfg)
+    if runner is None:
+        raise CliError("Claude Code is not available, so there is no write-up.")
+    try:
+        out = write_person(ctx.data, ctx.cfg, runner, who, everything)
+    except RuntimeError as e:
+        raise CliError(str(e)) from None
+    for part in ("story", "play"):
+        for d in out[part]:
+            typer.echo(f"- {d['text']}")
+
+
 @app.command("send")
 @_guard
 def send_(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
@@ -473,7 +504,7 @@ def ui(port: int = typer.Option(8733, "--port", help="Port on this computer."),
     """Open the browser page: read, listen, correct, add recordings."""
     from tablescribe.ui import serve
 
-    ctx = _ctx(data, table)
+    ctx = _ctx(data, table, start=True)
     try:
         serve(ctx.data, Path(table), ctx.cfg, ctx.lib, port, browser, typer.echo)
     except OSError:
@@ -523,13 +554,14 @@ def batch(folder: Path, pattern: str = typer.Option("*.m4a", "--pattern"),
 @glossary_app.command("import")
 @_guard
 def glossary_import(vault: Path, data: Path = DataOpt, table: Path = TableOpt) -> None:
-    """Add note names from an Obsidian vault to table.toml's glossary."""
+    """Add note names from an Obsidian vault to the names to listen for."""
     if not Path(vault).is_dir():
         raise CliError(f"Not a folder: {vault}")
-    cfg = _ctx(data, table).cfg
+    ctx = _ctx(data, table)
+    cfg = ctx.cfg
     names = import_vault_names(Path(vault))
     merged = sorted(set(cfg.glossary) | set(names))
-    save_glossary(table, merged)
+    choose(ctx.data, table, "glossary", merged)
     typer.echo(f"Glossary now has {len(merged)} names ({len(merged) - len(cfg.glossary)} new).")
 
 

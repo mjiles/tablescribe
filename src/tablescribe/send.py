@@ -19,6 +19,16 @@ from tablescribe.output import _stamp, to_markdown
 _ID = re.compile(r"s0*(\d+)(?:-p(\d+))?(?:-(.+))?")
 
 
+def title_for(sid: str, word: str = "Session") -> str:
+    m = _ID.fullmatch(sid)
+    if not m:
+        return sid[:1].upper() + sid[1:].replace("-", " ") if word != "Session" else sid
+    title = f"{word} {m.group(1)}"
+    if m.group(2):
+        title += f", part {m.group(2)}"
+    return title + (f" ({m.group(3).replace('-', ' ')})" if m.group(3) else "")
+
+
 class SendError(Exception):
     """An expected failure, shown to the user as is."""
 
@@ -26,7 +36,7 @@ class SendError(Exception):
 @dataclass
 class Sent:
     path: Path
-    number: int
+    number: int | None
     parts: list[str]
     changed: bool
     backup: Path | None
@@ -53,14 +63,33 @@ def parts_of(data: Path, sid: str, order: list[str]) -> list[str]:
                    if p.is_dir() and session_number(p.name) == number), key=key)
 
 
-def note_text(data: Path, number: int, parts: list[str]) -> str:
-    out = ["---", "type: transcript", f"session: {number}", "source: tablescribe", "---",
-           f"# Session {number} transcript", ""]
+def groups(data: Path, cfg: TableConfig) -> list[tuple[str, list[str]]]:
+    """Finished recordings in the order they happened, parts of one together, each with its
+    title. A game goes by session number and leaves out recordings without one."""
+    root, word = Path(data) / "sessions", cfg.words.one
+    done = sorted(p.name for p in root.iterdir() if Session(p).done("labeled")) if root.is_dir() else []
+    numbers = {n: sid for sid in reversed(done) if (n := session_number(sid)) is not None}
+    out = [(f"{word} {n}", [s for s in parts_of(data, numbers[n], cfg.part_order) if s in done])
+           for n in sorted(numbers)]
+    if cfg.game:
+        return out
+    out += [(title_for(sid, word), [sid]) for sid in done if session_number(sid) is None]
+
+    def when(group) -> float:
+        first = Session(root / group[1][0])
+        return (first.audio if first.audio.exists() else first.labeled_json).stat().st_mtime
+    return sorted(out, key=when) if any(session_number(g[1][0]) is None for g in out) else out
+
+
+def note_text(data: Path, number: int | None, parts: list[str], word: str = "Session") -> str:
+    name = f"{word} {number}" if number is not None else title_for(parts[0], word)
+    out = ["---", "type: transcript", *([f"session: {number}"] if number is not None else []),
+           "source: tablescribe", "---", f"# {name} transcript", ""]
     offset = 0.0
     for i, sid in enumerate(parts, 1):
         sess = Session(Path(data) / "sessions" / sid)
         if not sess.done("labeled"):
-            raise SendError(f"{sid} is part of session {number} and is not finished yet. "
+            raise SendError(f"{sid} is part of {word.lower()} {number} and is not finished yet. "
                             "Finish it first, so the note is complete.")
         if len(parts) > 1:
             out += [f"## Part {i} (starts at {_stamp(offset)[1:-1]})", ""]
@@ -80,9 +109,11 @@ def send(data: Path, sid: str, cfg: TableConfig) -> Sent:
     if not folder.is_dir():
         raise SendError(f"The transcripts folder is not there: {folder}")
     number = session_number(sid)
-    parts = parts_of(data, sid, cfg.part_order)
-    text = note_text(data, number, parts)
-    path, backup = folder / f"Session {number} Transcript.md", None
+    word = cfg.words.one
+    parts = [sid] if number is None and not cfg.game else parts_of(data, sid, cfg.part_order)
+    text = note_text(data, number, parts, word)
+    name = f"{word} {number}" if number is not None else title_for(sid, word)
+    path, backup = folder / f"{name} Transcript.md", None
     if path.exists():
         old = path.read_bytes()
         if old == text.encode("utf-8"):

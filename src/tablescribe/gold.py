@@ -40,7 +40,9 @@ def _save(out: Path, lines: list[GoldLine]) -> None:
 
 
 def _ask_role(person: str, cfg: TableConfig, io: IO, keys: dict[str, Callable[[], None]]) -> str:
-    if person == cfg.dm:
+    if not cfg.game:
+        return ""
+    if person == cfg.host:
         while True:
             a = ask_or_replay(io, "As what?  1) narration  2) an NPC  3) out of character  "
                                   f"4) not sure  {REPLAY_KEYS} > ", keys)
@@ -101,7 +103,7 @@ def label_gold(session: Session, segments: list[Segment], cfg: TableConfig, io: 
                player: Callable, start_s: float, end_s: float, out: Path,
                pad_s: float = 1.0) -> int:
     """Ask about every line starting in [start_s, end_s); returns lines answered now."""
-    members = list(dict.fromkeys([cfg.dm, *cfg.players]))
+    members = cfg.people
     gold = [GoldLine(**d) for d in json.loads(out.read_text(encoding="utf-8"))] \
         if out.exists() else []
     done_at = {(g.start, g.end) for g in gold}

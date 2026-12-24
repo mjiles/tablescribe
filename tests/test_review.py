@@ -12,7 +12,7 @@ from tablescribe.review import ReviewResult, review
 from tablescribe.voices import VoiceLibrary, apply_matches
 from tests.fakes import FakeIO, FakePlayer
 
-CFG = TableConfig(dm="Dana", players={"Eli": "Orc", "Fay": "Elf"})
+CFG = TableConfig(kind="game", host="Dana", players={"Eli": "Orc", "Fay": "Elf"})
 SR = 16000
 
 

@@ -45,7 +45,7 @@ def _next_pick(pool: list[Segment], chosen: list[np.ndarray],
 
 
 def table_members(cfg: TableConfig) -> list[str]:
-    return list(dict.fromkeys([cfg.dm, *cfg.players]))
+    return cfg.people
 
 
 class NamingRound:

@@ -16,7 +16,10 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 - Lists the few lines most worth an answer (below), and matches the session again with what it learned from them.
 - Collects clips of how the DM played each character, to hear before a session. Pin the best ones, and join two names for one character.
 - **For the DM**, across all sessions: a brief to read before playing (open promises and questions, each character's last big moment, what NPCs have told the party), and a spotlight report (each player's share, longest quiet stretch, longest stretch of the DM talking). Everything links to the line it came from.
-- **Search every session**: a name or a few words, with who said each line and a click to hear it. It offers likely mishearings of a name, and everything the DM said as a character. It runs on this computer.
+- **People**: a page for each person. How much they talk and how that changed, the lines most surely theirs by voice, the lines most surely theirs by what was said, and the lines where the two disagree, with buttons to settle them. If asked, Claude writes what they did and how they take part, each point linked to its lines.
+- **Compares character names with an index note** (games): offers to join short names, asks about unclear ones and lists the ones missing. It only reads the note.
+- **Settings**: the kind of group, who is in it, each person's volume, how sure to be before naming someone, how readily a line counts as several people, names to listen for, and backups. Every choice can be reset.
+- **Search everything**: a name or a few words, with who said each line and a click to hear it. It offers likely mishearings of a name, and everything the DM said as a character. It runs on this computer.
 - Backs up names, answers and transcripts when it opens and every few hours, if something changed. The newest 10 zips are kept in `tablescribe-backups`, next to the project folder. They are on the same disk, so copy one to a USB drive now and then (`tablescribe backup --to`).
 - Adds a recording, shows progress, and resumes after an interruption.
 - Saves a session to an Obsidian vault as one note, when a folder is set in `table.toml`.
@@ -60,7 +63,7 @@ The speaker-separation model is still not retrained, so overlap does not improve
 It is built for one person who already has the tool set up. Before someone else could use it comfortably:
 
 1. **An installer.** Today it takes Python, uv and typed commands. They need one download that opens the page.
-2. **First-run setup in the page.** The DM, players, characters and glossary are in `table.toml`, edited by hand.
+2. **First-run setup in the page.** Done for the group and its settings. The Hugging Face token and the models still need the command line.
 3. **The speaker model.** Each person has to accept its terms on Hugging Face and supply their own token. The page would have to walk them through it, store the token safely, and show the first model download.
 4. **Roles without Claude Code.** Roles need it installed and signed in. Without it the transcript has names only; the page should say so up front, or offer another way.
 5. **Consent.** Voiceprints identify people. The page should remind the person recording to ask the table, and offer a way to delete one person's voice.

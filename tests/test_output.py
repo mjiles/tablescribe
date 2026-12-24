@@ -11,7 +11,7 @@ from tablescribe.output import to_json, to_markdown
 from tablescribe.pipeline import finish_session
 from tablescribe.voices import VoiceLibrary
 
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle", "Sam": "Colm"})
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle", "Sam": "Colm"})
 
 
 def seg(i, t, person, role, text="hello there", flags=(), confirmed=False):

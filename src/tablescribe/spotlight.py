@@ -6,13 +6,13 @@ table talk do not make anyone look quiet."""
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
-from tablescribe.archive import Session
 from tablescribe.config import TableConfig
 from tablescribe.flags import is_reviewed, is_story
 from tablescribe.models import Segment, load_segments
-from tablescribe.send import parts_of, session_number
+from tablescribe.send import groups
 from tablescribe.voices import VoiceLibrary
 
 HERE_LINES = 15      # fewer lines than this in a session: probably not there
@@ -60,7 +60,7 @@ def _session(parts: list[tuple[str, list[Segment]]], cfg: TableConfig) -> dict:
         last, run = None, None
         for s in segs:
             long = max(0.0, s.end - s.start)
-            table = s.role == "ooc"
+            table = cfg.game and s.role == "ooc"
             if first is None:
                 first = (sid, s.start)
             if not table:
@@ -71,9 +71,9 @@ def _session(parts: list[tuple[str, list[Segment]]], cfg: TableConfig) -> dict:
                 if p in cfg.players and not table:
                     gap(p, sid, s.start)
                     seen[p] = (clock, sid, s.end)
-            if _one_person(s) and is_story(s):
+            if _one_person(s) and (is_story(s) or not cfg.game):
                 solo[s.person] += long
-            if s.person == cfg.dm and not table:
+            if s.person == cfg.host and not table:
                 run = (sid, run[1] if run else s.start, s.end)
                 if best is None or run[2] - run[1] > best[2] - best[1]:
                     best = run
@@ -87,10 +87,10 @@ def _session(parts: list[tuple[str, list[Segment]]], cfg: TableConfig) -> dict:
     everyone, played = sum(solo.values()) or 1.0, sum(solo[p] for p in cfg.players) or 1.0
     here = [p for p in cfg.players if lines[p] >= HERE_LINES and solo[p] / played >= HERE_SHARE]
     return {
-        "minutes": round(clock / 60), "dm": round(100 * solo[cfg.dm] / everyone),
+        "minutes": round(clock / 60), "dm": round(100 * solo[cfg.host] / everyone),
         "monologue": best and {"seconds": round(best[2] - best[1]), "session": best[0],
                                "start": best[1]},
-        "players": [{"who": p, "character": cfg.players[p], "share": round(100 * solo[p] / played),
+        "players": [{"who": p, "character": cfg.players[p] or p, "share": round(100 * solo[p] / played),
                      "gap": round(gaps[p]["seconds"] / 60) if p in gaps else 0,
                      "session": gaps[p]["session"] if p in gaps else parts[0][0],
                      "start": gaps[p]["start"] if p in gaps else 0.0} for p in here],
@@ -99,18 +99,15 @@ def _session(parts: list[tuple[str, list[Segment]]], cfg: TableConfig) -> dict:
 
 def report(data: Path, cfg: TableConfig, lib: VoiceLibrary | None = None) -> dict:
     """{"sessions": newest first, "quiet": who could use a moment}."""
-    root, groups = Path(data) / "sessions", {}
-    for p in sorted(root.iterdir()) if root.is_dir() else []:
-        n = session_number(p.name)
-        if n is not None and n not in groups and Session(p).done("labeled"):
-            groups[n] = [x for x in parts_of(data, p.name, cfg.part_order)
-                         if Session(root / x).done("labeled")]
+    root = Path(data) / "sessions"
+    if not cfg.game:  # nobody is apart from the others
+        cfg = replace(cfg, host="", players=dict.fromkeys(cfg.people, ""))
     sessions = []
-    for n in sorted(groups):
-        parts = [(sid, load_segments(root / sid / "labeled.json")) for sid in groups[n]]
+    for title, sids in groups(data, cfg):
+        parts = [(sid, load_segments(root / sid / "labeled.json")) for sid in sids]
         parts = [x for x in parts if x[1]]
         if parts:
-            sessions.append({"number": n, "checked": sum(is_reviewed(s) for _, g in parts for s in g),
+            sessions.append({"name": title, "checked": sum(is_reviewed(s) for _, g in parts for s in g),
                              **_session(parts, cfg)})
     quiet = []
     for p in cfg.players:
@@ -120,7 +117,7 @@ def report(data: Path, cfg: TableConfig, lib: VoiceLibrary | None = None) -> dic
             continue
         part = sum(x["share"] * len(s["players"]) / 100 for s, x in came) / len(came)
         if part < QUIET:
-            quiet.append({"who": p, "character": cfg.players[p], "part": round(100 * part),
+            quiet.append({"who": p, "character": cfg.players[p] or p, "part": round(100 * part),
                           "gap": max(x["gap"] for _, x in came), "sessions": len(came),
                           "clips": lib.count(p) if lib else None,
                           "unsure": bool(lib and lib.count(p) < FEW_CLIPS)})

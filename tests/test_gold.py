@@ -11,7 +11,7 @@ from tablescribe.gold import label_gold
 from tablescribe.models import Segment
 from tests.fakes import FakeIO, FakePlayer
 
-CFG = TableConfig(dm="Dana", players={"Eli": "Orc", "Fay": "Elf"})
+CFG = TableConfig(kind="game", host="Dana", players={"Eli": "Orc", "Fay": "Elf"})
 SR = 16000
 
 

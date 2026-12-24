@@ -1,4 +1,4 @@
-"""Table configuration (who is the DM, who plays whom, glossary names)."""
+"""Group configuration (what kind of group, who is in it, names to listen for)."""
 from __future__ import annotations
 
 import re
@@ -6,26 +6,63 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tablescribe.kinds import KINDS, Kind
+
 
 @dataclass
 class TableConfig:
-    dm: str
-    players: dict[str, str] = field(default_factory=dict)  # person -> character
+    host: str = ""  # who runs it: the meeting's host, the interviewer, the game master
+    players: dict[str, str] = field(default_factory=dict)  # everyone else -> character, or ""
     glossary: list[str] = field(default_factory=list)
     transcripts: str | None = None  # folder in an Obsidian vault for `send`
     part_order: list[str] = field(default_factory=list)  # recordings of one session, first to last
+    kind: str = "conversation"
+    npc_index: str | None = None  # a note listing the game's characters
+    naming: str = "normal"   # how sure to be before naming someone; see settings.NAMING
+    sharing: str = "normal"  # how readily a line counts as several people; see settings.SHARING
+    even: bool = True        # play everyone back about equally loud
+    volume: dict[str, float] = field(default_factory=dict)  # person -> dB on top of that
+
+    @property
+    def words(self) -> Kind:
+        return KINDS[self.kind]
+
+    @property
+    def game(self) -> bool:
+        return self.words.game
+
+    @property
+    def people(self) -> list[str]:
+        return list(dict.fromkeys(p for p in (self.host, *self.players) if p))
 
 
 def load_table_config(path: Path) -> TableConfig:
     with open(path, "rb") as f:
         data = tomllib.load(f)
+    # `dm` came first, when this was only for games; it still means a game
+    kind = data.get("kind", "game" if "dm" in data else "conversation")
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
+    others = {**dict.fromkeys(data.get("people", []), ""), **data.get("players", {})}
+    vault = data.get("obsidian", {})
     return TableConfig(
-        dm=data["dm"],
-        players=dict(data.get("players", {})),
+        kind=kind,
+        host=data.get("host", data.get("dm", "")),
+        players=others,
         glossary=list(data.get("glossary", [])),
-        transcripts=data.get("obsidian", {}).get("transcripts"),
-        part_order=list(data.get("obsidian", {}).get("part_order", [])),
+        transcripts=vault.get("transcripts"),
+        part_order=list(vault.get("part_order", [])),
+        npc_index=vault.get("npc_index"),
     )
+
+
+def describe(cfg: TableConfig) -> str:
+    """Who is in the group, for a prompt."""
+    who = "\n".join(f"- {p} plays {c}" if c else f"- {p}" for p, c in cfg.players.items()) or "- (none)"
+    if cfg.game:
+        return f"The DM is {cfg.host}. Players and their characters:\n{who}\n"
+    lead = f"The {cfg.words.host.lower() or 'host'} is {cfg.host}. " if cfg.host else ""
+    return f"{lead}{'The others' if cfg.host else 'The people'}:\n{who}\n"
 
 
 def _quote(s: str) -> str:

@@ -2,7 +2,7 @@ from tablescribe.config import TableConfig
 from tablescribe.models import Segment, save_json
 from tablescribe.spotlight import report
 
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle", "Sam": "Brindle", "Ash": "Vex"})
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle", "Sam": "Brindle", "Ash": "Vex"})
 
 
 def lines(spec):
@@ -33,7 +33,7 @@ def by(s):
 def test_shares_gaps_and_who_was_missing(tmp_path):
     save(tmp_path, "s04", play(40, quiet=range(10, 25)))
     s = report(tmp_path, CFG)["sessions"][0]
-    assert s["number"] == 4 and s["missing"] == ["Ash"] and s["dm"] == 33
+    assert s["name"] == "Session 4" and s["missing"] == ["Ash"] and s["dm"] == 33
     assert by(s)["Sam"]["gap"] in (15, 16) and by(s)["Robin"]["gap"] <= 1
     assert by(s)["Sam"]["start"] == 9 * 60 + 58 and by(s)["Sam"]["share"] < by(s)["Robin"]["share"]
 
@@ -70,4 +70,4 @@ def test_quiet_lately_needs_a_pattern(tmp_path):
     save(tmp_path, "s05-p2", play(2))
     got = report(tmp_path, CFG)
     assert [q["who"] for q in got["quiet"]] == ["Sam"] and got["quiet"][0]["gap"] >= 40
-    assert [s["number"] for s in got["sessions"]] == [6, 5, 4]
+    assert [s["name"] for s in got["sessions"]] == ["Session 6", "Session 5", "Session 4"]

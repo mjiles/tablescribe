@@ -205,7 +205,7 @@ class Reviewer:
 def review(session: Session, segments: list[Segment], lib: VoiceLibrary, io: IO,
            player: Callable, embed: Callable[[np.ndarray, int], np.ndarray],
            pad_s: float = 3.0, cfg: TableConfig | None = None) -> ReviewResult:
-    members = (list(dict.fromkeys([cfg.dm, *cfg.players])) if cfg else lib.people())
+    members = (cfg.people if cfg else lib.people())
     # One question per line, however many flags it carries; lines a human
     # already answered (crosstalk or guest) are not asked again.
     kinds: dict[int, list[str]] = {}

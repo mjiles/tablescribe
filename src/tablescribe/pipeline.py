@@ -21,7 +21,8 @@ from tablescribe.output import to_json, to_markdown
 from tablescribe import roles
 from tablescribe.roles import UNCLEAR, ClaudeRunner, assign_roles
 from tablescribe.transcribe import FasterWhisperTranscriber, Transcriber, transcribe
-from tablescribe.several import apply_several, find_several, load_chances
+from tablescribe.settings import NAMING, SHARING
+from tablescribe.several import MAYBE, SURE, apply_several, find_several, load_chances
 from tablescribe.split import split_session
 from tablescribe.voices import VoiceLibrary, apply_matches
 
@@ -37,6 +38,14 @@ class Settings:
     pad_s: float = 3.0
     min_clips: int = 5
     max_unknown_share: float = 0.20
+    several_sure: float = SURE
+    several_maybe: float = MAYBE
+
+    @classmethod
+    def of(cls, cfg: TableConfig) -> "Settings":
+        """With the choices made on the settings page."""
+        (threshold, margin), (sure, maybe) = NAMING[cfg.naming], SHARING[cfg.sharing]
+        return cls(threshold=threshold, margin=margin, several_sure=sure, several_maybe=maybe)
 
 
 @dataclass
@@ -50,7 +59,8 @@ def default_models(cfg: TableConfig, token: str,
                    names: list[str] | None = None) -> tuple[Transcriber, Diarizer, Embedder]:
     """Real models; the transcriber listens for `names`, or else for the characters and
     the glossary as written. Nothing loads until first use."""
-    return (FasterWhisperTranscriber(names=names or [*cfg.players.values(), *cfg.glossary]),
+    return (FasterWhisperTranscriber(names=names or [
+                *(c or p for p, c in cfg.players.items()), *cfg.glossary]),
             PyannoteDiarizer(token), PyannoteEmbedder(token))
 
 
@@ -89,7 +99,8 @@ def rematch(session: Session, segments: list[Segment], lib: VoiceLibrary,
     """Name every line again from what is saved: voiceprints, short clips, shared lines."""
     apply_matches(segments, load_embeddings(session), lib, settings.threshold,
                   settings.margin, load_short(session))
-    apply_several(segments, load_chances(session, segments))
+    apply_several(segments, load_chances(session, segments), settings.several_sure,
+                  settings.several_maybe)
 
 
 def _convert(m4a: Path, session: Session) -> None:
@@ -103,7 +114,7 @@ def _convert(m4a: Path, session: Session) -> None:
 
 def readiness(segments: list[Segment], cfg: TableConfig, lib: VoiceLibrary,
               settings: Settings) -> RunResult:
-    members = list(dict.fromkeys([cfg.dm, *cfg.players]))
+    members = cfg.people
     missing = [p for p in members if lib.count(p) < settings.min_clips]
     total = sum(s.end - s.start for s in segments)
     unknown = sum(s.end - s.start for s in segments if s.person is None)
@@ -281,7 +292,7 @@ class _Answers:
 
 def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
                    runner: ClaudeRunner | None) -> Path:
-    """Roles (checkpointed per batch) then labeled.json and labeled.md.
+    """Roles (checkpointed per batch; games only) then labeled.json and labeled.md.
 
     Names were already applied to matched.json by `run`/naming; this never
     changes `person` or the text of a reviewed line; a reviewed line only gains a
@@ -290,15 +301,17 @@ def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
     segments = load_segments(session.matched)
     answers = _Answers(session)
     if runner is not None:
-        apply_several(segments, find_several(session, segments, cfg, runner))
+        own = Settings.of(cfg)
+        apply_several(segments, find_several(session, segments, cfg, runner), own.several_sure,
+                      own.several_maybe)
         save_json(session.matched, segments)
     _resume(segments, session)
     # Every line without a role, including reviewed lines whose speaker was
     # corrected (review clears the old speaker's role).
     # Lines with no known speaker can only be "unclear", so they are not sent to
     # Claude; when a role pass runs they are marked unclear here instead.
-    pending = [s for s in segments if s.role is None and s.person is not None]
-    if runner is not None or roles.claude_available():
+    pending = [s for s in segments if s.role is None and s.person is not None] if cfg.game else []
+    if cfg.game and (runner is not None or roles.claude_available()):
         for s in segments:
             if s.person is None and not _reviewed(s) and UNCLEAR not in s.flags:
                 s.role = None

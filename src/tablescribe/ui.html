@@ -121,6 +121,7 @@ mark { background: var(--tint); color: inherit; font-weight: 650; border-radius:
 .score div { display: grid; }
 .score dt { order: 2; color: var(--soft); font-size: 13.5px; }
 .score dd { margin: 0; font-size: 26px; font-weight: 650; }
+.check-npc { margin: 7px 0; }
 .npc { border-bottom: 1px solid var(--line); }
 .npc summary { cursor: pointer; padding: 10px 4px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .npc summary b { font-weight: 620; }
@@ -128,6 +129,16 @@ mark { background: var(--tint); color: inherit; font-weight: 650; border-radius:
 .take { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; margin-left: -12px; }
 .take .row { grid-template-columns: 66px minmax(0, 1fr); }
 .take .words small { display: block; font: 12.5px "Segoe UI", sans-serif; color: var(--soft); }
+.page .hint + .point { margin-top: 10px; }
+.name { padding: 0 !important; color: inherit !important; text-align: left; }
+.settings { max-width: 760px; }
+.settings h3 { margin-top: 34px; }
+.settings textarea, .settings .wide { width: 100%; padding: 8px 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.settings .as input { padding: 6px 10px; background: var(--panel); }
+.group { display: grid; gap: 7px; }
+.tick { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.volumes { display: grid; grid-template-columns: max-content minmax(80px, 260px) 80px max-content; gap: 6px 14px; align-items: center; }
+.volumes input { width: 100%; accent-color: var(--accent); }
 .center { max-width: 600px; padding: 40px 28px; display: grid; gap: 18px; }
 .center h2, .center p { margin: 0; }
 .quote { font: 21px/1.5 "Sitka Text", Georgia, serif; margin: 0; }
@@ -159,13 +170,15 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
 </head>
 <body>
 <div class="app">
-  <nav aria-label="Sessions">
+  <nav aria-label="Main">
     <h1>tablescribe</h1>
     <button class="main" id="add">Add a recording</button>
-    <button id="hunt">Search every session</button>
-    <button id="table">For the DM</button>
-    <button id="voices">Character voices</button>
+    <button id="hunt">Search everything</button>
+    <button id="table">Overview</button>
+    <button id="people">People</button>
+    <button id="voices" hidden>Character voices</button>
     <ul id="sessions"></ul>
+    <button id="settings">Settings</button>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
@@ -173,7 +186,7 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
   <form method="dialog">
     <h2 id="addTitle">Add a recording</h2>
     <label>Recording <input type="file" id="file" accept=".m4a,.mp3,.wav,.aac,.flac,.ogg,.mp4,audio/*"></label>
-    <label>Name <input id="name" autocomplete="off" placeholder="Session 18"></label>
+    <label>Name <input id="name" autocomplete="off"></label>
     <p class="hint">Processing takes about twice as long as the recording. Keep the laptop plugged in and awake. If it is interrupted, it picks up where it stopped.</p>
     <progress id="sending" max="1" hidden></progress>
     <p class="error" id="addError" role="alert" hidden></p>
@@ -189,7 +202,8 @@ const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
-const VOICES = "~voices", TABLE = "~table", SEARCH = "~search";
+const VOICES = "~voices", TABLE = "~table", SEARCH = "~search", PEOPLE = "~people", SETTINGS = "~settings";
+const one = () => state.words.one.toLowerCase(), many = () => state.words.many.toLowerCase();
 let hunt = {text: "", who: "", name: "", order: "newest", scroll: 0};  // kept, so results are still there on return
 let tab = "lines", brief = null;
 let onlyDoubt = false, query = "", drafts = new Map(), sending = null, saving = false, waiting = [], outcome = null;
@@ -245,8 +259,10 @@ function about(s) {
           naming: "Needs names for voices", ready: "Ready to write up", paused: "Not finished"}[s.state];
 }
 function drawList() {
-  for (const [id, name] of [["voices", VOICES], ["table", TABLE], ["hunt", SEARCH]])
+  for (const [id, name] of [["voices", VOICES], ["table", TABLE], ["hunt", SEARCH], ["people", PEOPLE], ["settings", SETTINGS]])
     current === name ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
+  $("voices").hidden = !state.words.game; $("table").textContent = state.words.overview;
+  $("name").placeholder = `${state.words.one} ${1 + Math.max(0, ...state.sessions.map(s => Number(/^s0*(\d+)/.exec(s.id)?.[1] || 0)))}`;
   const keep = document.activeElement?.dataset?.sid;
   $("sessions").replaceChildren(...state.sessions.map(s => {
     const b = el("button", {"data-sid": s.id, onclick: () => go(s.id)}, s.title,
@@ -277,8 +293,17 @@ async function go(sid) {
 
 /* Redraw only when the kind of screen changes, so polling never disturbs typing. */
 async function show() {
-  if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices((await api("characters")).characters); } return; }
+  if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices(await api("characters")); } return; }
   if (current === SEARCH) { if (view !== SEARCH) { view = SEARCH; await drawSearch(); } return; }
+  if (current === SETTINGS) { if (view !== SETTINGS) { const got = await api("settings"); if (current !== SETTINGS) return; view = SETTINGS; drawSettings(got); } return; }
+  if (current === PEOPLE) {
+    if (!state.people.length) { view = PEOPLE; return drawOther("none"); }
+    if (!state.people.includes(tab)) tab = state.people.find(p => p !== state.host) || state.people[0];
+    const who = tab, want = `${PEOPLE}:${who}:${state.person.busy}:${state.person.errors[who] || ""}`;
+    if (view !== want) { const got = await api("person?" + new URLSearchParams({who})); if (current !== PEOPLE || tab !== who) return; view = want; drawPerson(got); }
+    const bar = $("personbar"); if (bar) bar.value = state.person.share;
+    return;
+  }
   if (current === TABLE) {
     if (!["brief", "spot"].includes(tab)) tab = "brief";
     const want = `${TABLE}:${tab}:${state.brief.busy}:${state.brief.error}`;
@@ -333,7 +358,7 @@ function drawScript(s) {
         el("button", {id: "roles", hidden: true, onclick: guard(update),
           title: "Works out who was in character on lines with a new speaker. Sends the words, never the audio, to Claude."}),
         state.vault && el("button", {id: "send", onclick: guard(sendNote),
-          title: "Saves this session's transcript as a note in your Obsidian vault. Text only, never the audio."}, "Send to Obsidian"),
+          title: "Saves this transcript as a note in your Obsidian vault. Text only, never the audio."}, "Send to Obsidian"),
         el("button", {onclick: guard(copyText)}, "Copy transcript")),
       el("div", {class: "notice", id: "notice", hidden: true})),
     el("div", {id: "lines"}, ...script.lines.map(drawLine)));
@@ -351,23 +376,23 @@ function drawSummary(s) {
   return [
     el("h3", {}, "What happened"),
     ...(sum ? sum.recap.split(/\n+/).map(t => el("p", {class: "recap"}, t))
-            : [el("p", {}, "No summary yet. Writing one also finds the uncertain lines that matter to the story.")]),
+            : [el("p", {}, "No summary yet. Writing one also finds the uncertain lines that matter the most.")]),
     sum?.corrected ? el("p", {class: "hint"}, `You have checked ${sum.corrected} ${sum.corrected === 1 ? "line" : "lines"} since this was written.`) : "",
     el("div", {class: "acts"}, write, el("span", {class: "hint"}, "Sends the words, never the audio, to Claude.")),
     ...(sum?.events.length ? [el("h3", {}, "Key moments"), el("ul", {class: "events"}, ...sum.events.map(e =>
       el("li", {}, el("button", {class: "row", title: "Go to this line", onclick: guard(() => jump(e.line))},
         el("span", {class: "time"}, clock(e.start)), el("span", {class: "words"}, e.text)))))] : []),
     el("h3", {}, "Who talked"),
-    el("div", {class: "talk"}, ...brief.talk.flatMap(t => [el("span", {}, t.who),
+    el("div", {class: "talk"}, ...brief.talk.flatMap(t => [el("span", {}, personLink(t.who)),
       el("i", {style: `width:${100 * t.share / Math.max(...brief.talk.map(x => x.share))}%;background:${color(t.who)}`}),
       el("span", {class: "n"}, t.share < 1 ? "under 1%" : `${Math.round(t.share)}%`, el("span", {class: "hint"}, "  " + minutes(t.seconds)))])),
-    el("p", {class: "hint"}, `Going by the names shown now. Overall, I expect about ${brief.sure}% of the names in this session to be right.`),
+    el("p", {class: "hint"}, `Going by the names shown now. Overall, I expect about ${brief.sure}% of these names to be right.`),
     ...(brief.story.length ? [el("h3", {}, "Check these first"),
-      el("p", {class: "hint"}, "The story depends on who said these."), ...list(brief.story)] : []),
+      el("p", {class: "hint"}, state.words.game ? "The story depends on who said these." : "It matters who said these."), ...list(brief.story)] : []),
     ...(brief.teach.length ? [el("h3", {}, "Teach me these voices"),
-      el("p", {class: "hint"}, "Lines that sound like one person, from the people I know least. Each one helps every session."), ...list(brief.teach)] : []),
+      el("p", {class: "hint"}, "Lines that sound like one person, from the people I know least. Each one helps every recording."), ...list(brief.teach)] : []),
     ...(asks.length ? [el("div", {class: "acts", style: "margin-top:22px"},
-      el("button", {id: "recheck", onclick: recheck}, "Use my answers on the rest of this session"),
+      el("button", {id: "recheck", onclick: recheck}, "Use my answers on the rest of this recording"),
       el("span", {class: "hint"}, "Matches the voices again. Lines you checked stay as they are.")),
       el("div", {id: "outcome", role: "status"}, ...drawOutcome())] : []),
   ].filter(Boolean);
@@ -378,7 +403,7 @@ function drawOutcome() {
   return [el("p", {}, el("b", {}, n ? `Done. ${n} ${n === 1 ? "line has" : "lines have"} a new speaker:` : "Done. No other lines changed.")),
     ...changed.slice(0, 30).map(id => line(id)).filter(Boolean).map(l => el("div", {class: "events"}, el("button", {class: "row", title: "Go to this line", onclick: guard(() => jump(l.id))},
       el("span", {class: "time"}, clock(l.start)), el("span", {class: "words"}, el("b", {}, (l.who.join(", ") || "Unknown voice") + ": "), l.text)))),
-    el("p", {class: "hint"}, `I learn a voice only from lines with one person talking. In this session you have given me ${alone} of those, and ${together} with several people or a guest.`)];
+    el("p", {class: "hint"}, `I learn a voice only from lines with one person talking. In this recording you have given me ${alone} of those, and ${together} with several people or a guest.`)];
 }
 async function recheck() {
   const sid = current, b = $("recheck"); b.disabled = true; b.textContent = "Matching the voices again\u2026";
@@ -387,7 +412,7 @@ async function recheck() {
     if (sid !== current) return;
     openId = null; script = null; outcome = got; await refresh();
     $("outcome")?.scrollIntoView({block: "center"});
-  } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Use my answers on the rest of this session"; }
+  } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Use my answers on the rest of this recording"; }
 }
 async function update() { await refresh(await on(current, "finish", {anyway: true})); }
 function drawNotice(s) {
@@ -475,7 +500,7 @@ function drawConfirm(l) {
     el("span", {class: "hint"}, "If not, click everyone you hear:"));
 }
 function drawAs(l) {
-  const who = l.who[0]; if (!state.people.includes(who)) return null;
+  const who = l.who[0]; if (!state.words.game || !state.people.includes(who)) return null;
   const set = role => change(l, "role", {line: l.id, role}, "Saved");
   const choice = (role, name) => el("button", {"aria-pressed": String(l.as === role), onclick: () => set(role)}, name);
   const row = el("div", {class: "as"}, el("span", {class: "hint"}, "Speaking as"));
@@ -581,7 +606,7 @@ function drawKey(k, person = null) {
   const show = (data, who) => { if (sid === current && tab === "key") drawKey(data, who); };
   const button = (key, text, onclick, extra = {}) => el("button", {"data-key": key, onclick, ...extra}, text, el("kbd", {}, key.toUpperCase()));
   if (!k.started) return page.replaceChildren(el("h3", {}, "How often am I right?"),
-    el("p", {class: "recap"}, "Listen to about six minutes of this session, one line at a time, and say who spoke. I hide my own guesses, then compare them with your answers."),
+    el("p", {class: "recap"}, "Listen to about six minutes of this recording, one line at a time, and say who spoke. I hide my own guesses, then compare them with your answers."),
     el("p", {class: "hint"}, "Around 100 short clips. Every answer is saved, so you can stop and come back. These lines never teach me voices, so the test stays fair."),
     el("div", {class: "acts"}, el("button", {class: "main", onclick: guard(async () => show(await on(sid, "key-start", {})))}, "Start")));
   const back = k.undo && el("button", {class: "plain", "data-key": "b", onclick: guard(async () => { stopSound(); show(await on(sid, "key-undo", {})); })}, "Go back one");
@@ -589,7 +614,7 @@ function drawKey(k, person = null) {
     const r = k.result, cell = (n, name) => el("div", {}, el("dt", {}, name), el("dd", {}, n + "%"));
     return page.replaceChildren(el("h3", {}, "How often was I right?"),
       el("p", {class: "hint"}, `Compared with your answers on ${k.total} lines, before any corrections.`),
-      el("dl", {class: "score"}, cell(r.right, "right person"), cell(r.wrong, "wrong person"), cell(r.unclear, "marked as uncertain"), cell(r.role, "right role")),
+      el("dl", {class: "score"}, cell(r.right, "right person"), cell(r.wrong, "wrong person"), cell(r.unclear, "marked as uncertain"), state.words.game ? cell(r.role, "right role") : ""),
       el("div", {class: "acts", style: "margin-top:16px"}, back || ""));
   }
   const l = k.line, words = el("textarea", {rows: 2, "aria-label": "Words on this line", spellcheck: "true"}); words.value = drafts.get("key" + l.id) ?? l.text;
@@ -599,7 +624,7 @@ function drawKey(k, person = null) {
   const bar = el("progress", {max: k.total, "aria-label": "Lines done"}); bar.value = k.done;
   let ask;
   if (!person) ask = [el("p", {class: "confirm"}, el("b", {}, "Who spoke?")),
-    el("div", {class: "people"}, ...state.people.map((p, i) => button(String(i + 1), p, () => drawKey(k, p), {style: `--c:${color(p)}`})),
+    el("div", {class: "people"}, ...state.people.map((p, i) => button(String(i + 1), p, () => state.words.game ? drawKey(k, p) : send(p), {style: `--c:${color(p)}`})),
       button("s", "Several people", () => send("crosstalk")), button("g", "Guest", () => send("guest"))),
     el("div", {class: "as"}, button("x", "Nobody, just noise", () => send("nobody")), button("u", "Can't tell", () => send("?")))];
   else {
@@ -649,7 +674,7 @@ async function drawNaming(s, data) {
   if (n.clip) play(n.clip);
 }
 
-/* ---- for the DM ---- */
+/* ---- overview ---- */
 async function goTo(sid, start) {
   await go(sid);
   const l = script?.lines.reduce((a, b) => Math.abs(b.start - start) < Math.abs(a.start - start) ? b : a);
@@ -657,64 +682,194 @@ async function goTo(sid, start) {
   open(l.id); node(l.id).scrollIntoView({block: "center"});
 }
 function drawTable(t) {
-  const tabs = el("div", {class: "tabs"}, ...[["brief", "Next session"], ["spot", "Spotlight"]].map(([id, name]) =>
+  const tabs = el("div", {class: "tabs"}, ...[["brief", state.words.game ? "Next session" : "Where things stand"], ["spot", state.words.game ? "Spotlight" : "Who talked"]].map(([id, name]) =>
     el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
-  main.replaceChildren(el("header", {}, el("h2", {}, "For the DM"), tabs),
+  main.replaceChildren(el("header", {}, el("h2", {}, state.words.overview), tabs),
     el("div", {class: "page"}, ...(tab === "brief" ? drawBrief(t) : drawSpotlight(t.spotlight)).filter(Boolean)));
 }
 function drawBrief({brief: b, any}) {
-  const job = state.brief, n = b ? b.last + 1 : 0;
-  if (!any) return [el("p", {}, "Finish a session first. The brief is written from your transcripts.")];
+  const job = state.brief, parts = state.words.parts, game = state.words.game;
+  if (!any) return [el("p", {}, `Finish a ${one()} first. This is written from your transcripts.`)];
   const write = job.busy
-    ? [el("p", {}, "Reading your sessions\u2026"), el("progress", {max: 1, id: "briefbar", "aria-label": "Progress"}),
-       el("p", {class: "hint"}, "The first time takes a while. After that, only new or changed sessions are read."),
+    ? [el("p", {}, `Reading your ${many()}\u2026`), el("progress", {max: 1, id: "briefbar", "aria-label": "Progress"}),
+       el("p", {class: "hint"}, "The first time takes a while. After that, only new or changed transcripts are read."),
        el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))]
     : [job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
        b?.outdated && el("p", {}, "Your transcripts have changed since this was written."),
-       el("div", {class: "acts"}, el("button", {class: b && !b.outdated ? "" : "main", onclick: guard(async () => refresh(await api("brief", {})))}, b ? "Write it again" : "Write the brief"),
-         b && el("button", {onclick: guard(async () => { await navigator.clipboard.writeText(b.text); toast("Brief copied."); })}, "Copy as text"),
+       el("div", {class: "acts"}, el("button", {class: b && !b.outdated ? "" : "main", onclick: guard(async () => refresh(await api("brief", {})))}, b ? "Write it again" : game ? "Write the brief" : "Write the overview"),
+         b && el("button", {onclick: guard(async () => { await navigator.clipboard.writeText(b.text); toast("Copied."); })}, "Copy as text"),
          el("span", {class: "hint"}, "Sends the words, never the audio, to Claude."))];
-  if (!b) return [el("h3", {}, "A brief before you play"),
-    el("p", {class: "recap"}, "Promises still open, questions nobody has answered, each character's last big moment, and what your NPCs have already told the party."), ...write];
+  if (!b) return [el("h3", {}, game ? "A brief before you play" : "Where things stand"),
+    el("p", {class: "recap"}, !game ? `One page from every ${one()}: ${Object.values(parts).join(", ").toLowerCase()}. Each point links to where it was said.` : "Promises still open, questions nobody has answered, each character's last big moment, and what your NPCs have already told the party."), ...write];
   const point = d => el("div", {class: "point"},
     el("p", {}, d.who && el("b", {}, d.who + ": "), d.text),
-    ...d.from.map(f => el("button", {class: "plain", title: "Hear where this comes from", onclick: guard(() => goTo(f.session, f.start))}, `Session ${f.number}, ${clock(f.start)}`)));
+    ...d.from.map(f => el("button", {class: "plain", title: "Hear where this comes from", onclick: guard(() => goTo(f.session, f.start))}, `${f.title || "Session " + f.number}, ${clock(f.start)}`)));
   const part = (name, items) => items.length ? [el("h3", {}, name), ...items.map(point)] : [];
-  return [el("h3", {}, `Before session ${n}`), b.ending && el("p", {class: "recap"}, b.ending),
+  return [el("h3", {}, b.heading), b.ending && el("p", {class: "recap"}, b.ending),
     el("p", {class: "hint"}, `Written ${b.made} from the transcripts, which have mistakes. Check a line before you rely on it.`), ...write,
-    ...part("Open promises", b.promises), ...part("Open questions", b.questions),
-    ...part("Characters", b.characters), ...part("What NPCs have told them", b.npcs)];
+    ...Object.entries(parts).flatMap(([id, title]) => part(title, b[id] || []))];
 }
 function drawSpotlight({sessions, quiet}) {
-  if (!sessions.length) return [el("p", {}, "The report appears once a session has a transcript.")];
-  const who = Object.keys(state.characters).filter(p => sessions.some(s => s.players.some(x => x.who === p)));
+  if (!sessions.length) return [el("p", {}, `This appears once a ${one()} has a transcript.`)];
+  const game = state.words.game, who = (game ? Object.keys(state.characters) : state.people).filter(p => sessions.some(s => s.players.some(x => x.who === p)));
   const cell = (s, p) => {
     const x = s.players.find(x => x.who === p);
     if (!x) return el("td", {class: "hint"}, "\u2013");
     return el("td", {}, el("span", {class: x.share * s.players.length < 70 ? "low" : ""}, x.share + "%"),
       el("small", {}, x.gap ? el("button", {class: "plain", title: `Go to where it starts, in ${x.title}`, onclick: guard(() => goTo(x.session, x.start))}, `${x.gap} min quiet`) : ""));
   };
-  return [el("h3", {}, "Who could use a moment"),
-    ...(quiet.length ? quiet.map(q => el("p", {class: "recap"}, `${q.character} had ${q.part}% of an even share of the in-character talk over ${q.sessions} recent sessions, and once went ${q.gap} minutes without a line.`
+  return [el("h3", {}, game ? "Who could use a moment" : "Quiet lately"),
+    ...(quiet.length ? quiet.map(q => el("p", {class: "recap"}, `${q.character} had ${q.part}% of an even share of the ${game ? "in-character " : ""}talk over ${q.sessions} recent ${many()}, and once went ${q.gap} minutes without a line.`
         + (q.unsure ? ` I know ${q.who} from only ${q.clips} clips, so I may be missing some lines.` : "")))
-      : [el("p", {class: "recap"}, "Nobody stands out as quiet in the last few sessions.")]),
-    el("h3", {}, "Session by session"),
+      : [el("p", {class: "recap"}, "Nobody stands out as quiet lately.")]),
+    el("h3", {}, "One by one"),
     el("div", {class: "scroll"}, el("table", {class: "spot"},
-      el("thead", {}, el("tr", {}, el("th", {}, "Session"), el("th", {}, "DM"), ...who.map(p => el("th", {}, state.characters[p])), el("th", {}, "Longest DM stretch"))),
-      el("tbody", {}, ...sessions.map(s => el("tr", {}, el("th", {}, String(s.number)), el("td", {}, s.dm + "%"), ...who.map(p => cell(s, p)),
-        el("td", {}, s.monologue && el("button", {class: "plain", title: "Go to this moment", onclick: guard(() => goTo(s.monologue.session, s.monologue.start))}, clock(s.monologue.seconds)))))))),
-    el("p", {class: "hint"}, "Each player's number is their share of the players' in-character talk. Minutes quiet is the longest stretch of play without a line that could be theirs; breaks and table talk do not count. DM is your share of everyone's in-game talk. The names are my best guesses, so trust the pattern more than one number.")];
+      el("thead", {}, el("tr", {}, el("th", {}, state.words.one), game && el("th", {}, personLink(state.dm, "DM")), ...who.map(p => el("th", {}, personLink(p, state.characters[p] || p))), game && el("th", {}, "Longest DM stretch"))),
+      el("tbody", {}, ...sessions.map(s => el("tr", {}, el("th", {}, game ? s.name.replace(/^\D+/, "") : s.name), game && el("td", {}, s.dm + "%"), ...who.map(p => cell(s, p)),
+        game && el("td", {}, s.monologue && el("button", {class: "plain", title: "Go to this moment", onclick: guard(() => goTo(s.monologue.session, s.monologue.start))}, clock(s.monologue.seconds)))))))),
+    el("p", {class: "hint"}, !game ? "Each number is that person's share of the talk. Minutes quiet is the longest stretch without a line that could be theirs. The names are my best guesses, so trust the pattern more than one number." : "Each player's number is their share of the players' in-character talk. Minutes quiet is the longest stretch of play without a line that could be theirs; breaks and table talk do not count. DM is your share of everyone's in-game talk. The names are my best guesses, so trust the pattern more than one number.")];
 }
 $("table").onclick = () => go(TABLE);
 
-/* ---- search every session ---- */
+/* ---- one person ---- */
+function drawPerson(p) {
+  const who = p.who, job = state.person, pc = state.characters[who], game = state.words.game;
+  const host = game && p.host, w = p.writeup, latest = one();
+  const tabs = el("div", {class: "tabs"}, ...state.people.map(n => el("button", {"aria-pressed": String(n === who), onclick: guard(() => pick(n))}, n)));
+  const at = f => el("button", {class: "plain", title: "Go to this line", onclick: guard(() => goTo(f.session, f.start))}, `${f.title}, ${clock(f.start)}`);
+  const cell = (n, name) => el("div", {}, el("dt", {}, name), el("dd", {}, n));
+  const heard = p.over_time.filter(x => x.share !== null), quiet = heard.reduce((a, b) => b.gap > (a?.gap || 0) ? b : a, null);
+  const most = Math.max(1, ...heard.map(x => x.share));
+  const row = d => {
+    const r = el("button", {class: "row", title: "Listen", onclick: () => playingRow === r ? stopSound() : play(d, false, r, d.session)},
+      el("span", {class: "time"}, "\u25B6\uFE0E " + clock(d.end - d.start)),
+      el("span", {class: "words"}, d.text, el("small", {}, [d.sure && `${d.sure}% sure`, d.why && `What points to them: ${d.why}`].filter(Boolean).join(" "))));
+    return r; };
+  const open = d => el("button", {class: "plain", onclick: guard(() => goTo(d.session, d.start))}, `${d.title}, ${clock(d.start)}`);
+  const lines = (items, none) => items.length ? items.map(d => el("div", {class: "take"}, row(d), open(d))) : [el("p", {}, none)];
+  const write = (all, name, main) => el("button", {class: main ? "main" : "", disabled: !!job.busy, onclick: guard(async () => refresh(await api("person", {who, all})))}, name);
+  const points = items => items.map(d => el("div", {class: "point"}, el("p", {}, d.text), ...d.from.map(at)));
+  const answer = (d, name) => el("button", {onclick: guard(async e => {
+    for (const b of e.target.parentNode.querySelectorAll("button")) b.disabled = true;
+
+    await on(d.session, "answer", {line: d.line, names: [name], text: ""}); toast(`Saved: ${name}`);
+    const top = main.scrollTop; drawPerson(await api("person?" + new URLSearchParams({who}))); main.scrollTop = top;
+  })}, name);
+  const writing = job.busy === who
+    ? [el("p", {}, `Reading what ${who} said\u2026`), el("progress", {max: 1, id: "personbar", "aria-label": "Progress"}),
+       el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))]
+    : [job.errors[who] && el("p", {class: "error"}, "That stopped with a problem: " + job.errors[who]),
+       el("div", {class: "acts"}, write(false, w ? `Read the latest ${latest}` : `Write it from the latest ${latest}`, !w),
+         p.recordings > 1 && write(true, `Read all ${p.recordings} recordings`),
+         el("span", {class: "hint"}, "Sends the words, never the audio, to Claude. Reading all of them takes much longer and uses much more of your Claude allowance."))];
+  const read = p.read ? `Read so far: ${p.read} of ${p.recordings} recordings.` : "";
+  main.replaceChildren(el("header", {}, el("h2", {}, "People"), tabs), el("div", {class: "page"},
+    el("h3", {}, pc && pc !== who ? `${who}, playing ${pc}` : who),
+    el("dl", {class: "score"}, cell(p.minutes < 60 ? `${p.minutes} min` : `${(p.minutes / 60).toFixed(1)} h`, "of clear talk"), cell(p.lines.toLocaleString(), "clear lines"),
+      game && cell(p.story + "%", host ? "running the game" : "in character"), game && cell(100 - p.story + "%", "table talk"),
+      quiet?.gap ? cell(`${quiet.gap} min`, "longest quiet stretch") : ""),
+    quiet?.gap ? el("p", {class: "hint"}, "Quietest in ", at({session: quiet.session, start: quiet.start, title: quiet.name})) : "",
+    el("h3", {}, "Over time"),
+    heard.length ? el("div", {class: "talk"}, ...p.over_time.flatMap(x => [el("span", {}, x.name),
+      el("i", {style: x.share === null ? "visibility:hidden" : `width:${100 * x.share / most}%;background:${color(who)}`}),
+      el("span", {class: "n"}, x.share === null ? "not there" : `${x.share}%`, x.share !== null && x.even && el("span", {class: "hint"}, `  even would be ${x.even}%`))]))
+      : el("p", {}, "Nothing yet."),
+    el("p", {class: "hint"}, host ? "Your part of everyone's talk in the game." : game ? "Their part of the players' talk in the game. The names are my best guesses, so trust the pattern more than one number."
+      : "Their part of everyone's talk. The names are my best guesses, so trust the pattern more than one number."),
+    el("h3", {}, host ? "What they ran, and how" : game ? "Their story, and how they play" : "What they said, and how they take part"),
+    w ? el("p", {class: "hint"}, `Written ${w.made} from ${w.of.length === 1 ? "one recording" : w.of.length + " recordings"}. It can be wrong: check a line before you rely on it.` + (w.outdated ? ` There is a newer ${latest} since.` : "")) : "",
+    ...(w ? points(w.story) : []),
+    w?.play.length ? el("h3", {}, host ? "How they run it" : game ? "How they play" : "How they take part") : "", ...(w ? points(w.play) : []),
+    ...writing.filter(Boolean),
+    el("h3", {}, "Surest by voice"),
+    el("p", {class: "hint"}, `Lines you have not checked that sound the most like ${who}, whom I know from ${p.clips} ${p.clips === 1 ? "clip" : "clips"}.`),
+    ...lines(p.voice, "None yet."),
+    ...(host ? [] : [el("h3", {}, "Surest by what was said"),
+      el("p", {class: "hint"}, `Claude read the words without any names and said who it had to be. ${read}` + (p.checked[1] > 4 ? ` On lines with ${who} that you checked yourself, it was right ${p.checked[0]} of ${p.checked[1]} times.` : "")),
+      ...lines(p.words, p.read ? "The words never settled it." : "This fills in when you have the write-up made.")]),
+    ...(p.read || p.unsure.length ? [el("h3", {}, "The voice and the words disagree"),
+      el("p", {class: "hint"}, "Listen, then pick. Your answer settles it."),
+      ...(p.unsure.length ? p.unsure.map(d => el("div", {class: "ask"}, el("div", {class: "take"}, row(d), open(d)),
+        el("div", {class: "as", style: "padding-left:12px"}, el("span", {class: "hint"}, "It is"), ...[...new Set([d.who, d.words])].filter(Boolean).map(n => answer(d, n)),
+          el("span", {class: "hint"}, `The voice says ${d.who || "nobody I know"}, the words say ${d.words}.`))))
+        : [el("p", {}, "Nowhere so far.")])] : [])));
+}
+$("people").onclick = () => go(PEOPLE);
+const toPerson = who => guard(async () => { await go(PEOPLE); await pick(who); });
+const personLink = (p, text = p) => state.people.includes(p) ? el("button", {class: "plain name", title: `About ${p}`, onclick: toPerson(p)}, text) : text;
+
+/* ---- settings ---- */
+function drawSettings(s) {
+  const send = body => guard(async () => { const got = await api("settings", body); state = await api("state"); drawList(); const top = main.scrollTop; drawSettings(got); main.scrollTop = top; toast("Saved."); })();
+  const reset = (...keys) => keys.some(k => s.chosen.includes(k)) && el("button", {class: "plain", onclick: () => send({reset: keys})}, "Reset");
+  const section = (title, hint, ...kids) => [el("h3", {}, title), hint && el("p", {class: "hint"}, hint), ...kids];
+  const choice = (key, options) => [el("div", {class: "as", style: "margin-top:8px"}, ...options.map(([id, label]) =>
+    el("button", {"aria-pressed": String(s[key] === id), onclick: () => send({set: {[key]: id}})}, label)), reset(key)),
+    el("p", {class: "hint", style: "margin-top:6px"}, options.find(o => o[0] === s[key])[2])];
+  /* the group is edited here and saved in one go */
+  const kindNow = s.kinds.find(k => k.id === s.kind), game = s.kind === "game";
+  const rows = el("div", {class: "group"});
+  const add = (person = "", character = "") => {
+    const r = el("div", {class: "as"}, el("input", {placeholder: "Name", "aria-label": "Name", autocomplete: "off", value: person}),
+      el("input", {placeholder: "Character", "aria-label": "Character", autocomplete: "off", value: character, hidden: !game}),
+      el("button", {class: "plain", onclick: () => r.remove()}, "Remove"));
+    rows.append(r); return r; };
+  Object.entries(s.players).forEach(([p, c]) => add(p, c)); if (!rows.firstChild) { add(); add(); }
+  const host = el("input", {"aria-label": kindNow.host || "Host", placeholder: "Name", autocomplete: "off", value: s.host});
+  const saveGroup = () => {
+    const players = {}, seen = new Set([host.value.trim().toLowerCase()].filter(Boolean));
+    for (const r of rows.children) {
+      const [p, c] = [...r.querySelectorAll("input")].map(i => i.value.trim());
+      if (!p) continue;
+      if (seen.has(p.toLowerCase())) return toast(`${p} is there twice.`);
+      seen.add(p.toLowerCase()); players[p] = c;
+    }
+    if (!seen.size) return toast("Add at least one person.");
+    const gone = state.people.filter(p => p !== host.value.trim() && !(p in players));
+    if (gone.length && !confirm(`Take out ${gone.join(" and ")}? Their name stays in finished transcripts, but I stop looking for their voice.`)) return;
+    send({set: {host: host.value, players}});
+  };
+  const names = el("textarea", {rows: 5, "aria-label": "Names to listen for"}); names.value = s.glossary.join(", ");
+  const index = el("input", {class: "wide", "aria-label": "Index note", placeholder: "C:\\Vault\\NPC Index.md", autocomplete: "off", value: s.npc_index});
+  const slider = p => {
+    const say = v => v === 0 ? "as is" : v > 0 ? `${v} louder` : `${-v} quieter`, now = s.volume[p] || 0;
+    const out = el("span", {class: "hint"}, say(now));
+    const bar = el("input", {type: "range", min: "-12", max: "12", step: "1", value: String(now), "aria-label": `Volume for ${p}`,
+      oninput: e => out.textContent = say(Number(e.target.value)),
+      onchange: guard(async e => { const v = Number(e.target.value); s = await api("settings", {set: {volume: {...s.volume, [p]: v}}}); if (s.samples[p]) play(s.samples[p], false, null, s.samples[p].session); })});
+    return [el("span", {}, p), bar, out, s.samples[p] ? el("button", {class: "plain", onclick: () => play(s.samples[p], false, null, s.samples[p].session)}, "Hear") : el("span")]; };
+  main.replaceChildren(el("header", {}, el("h2", {}, "Settings")), el("div", {class: "page settings"}, ...[
+    ...section("What do you record?", "Changes the words on this page, the summaries, and what Claude looks for.",
+      el("div", {class: "as", style: "margin-top:8px"}, ...s.kinds.map(k => el("button", {"aria-pressed": String(k.id === s.kind), onclick: () => send({set: {kind: k.id}})}, k.name)), reset("kind"))),
+    ...section("Who is in the group", "Only these people are looked for. To add someone, name a few clips of them in the next recording.",
+      kindNow.host ? el("div", {class: "as", style: "margin:8px 0"}, el("span", {class: "hint"}, kindNow.host), host) : "", rows,
+      el("div", {class: "acts", style: "margin-top:8px"}, el("button", {onclick: () => add().querySelector("input").focus()}, "Add a person"),
+        el("button", {class: "main", onclick: saveGroup}, "Save the group"), reset("host", "players"))),
+    ...section("Volume", "How loud each person plays back here. The recordings stay as they are.",
+      el("label", {class: "tick"}, el("input", {type: "checkbox", checked: s.even, onchange: e => send({set: {even: e.target.checked}})}), "Even everyone out"),
+      el("div", {class: "volumes"}, ...state.people.flatMap(slider)), reset("volume", "even")),
+    ...section("How sure before naming someone", "Used for new recordings, and when you use your answers on the rest of one.",
+      ...choice("naming", [["careful", "Careful", "Fewer wrong names, but more lines without one."], ["normal", "Normal", "The balance I was tested with."], ["eager", "Eager", "More lines get a name, and more of them are wrong."]])),
+    ...section("Lines with several people", "How readily I say that more than one person is talking.",
+      ...choice("sharing", [["less", "Rarely", "More lines get one name, and more of those are wrong."], ["normal", "Normal", "The balance I was tested with."], ["more", "Readily", "Fewer wrong names, but more lines are marked as several people."]])),
+    ...section("Names to listen for", "Names and unusual words, separated by commas. They help me hear and spell them right.", names,
+      el("div", {class: "acts"}, el("button", {onclick: () => send({set: {glossary: names.value.split(/[,\n]/).map(x => x.trim()).filter(Boolean)}})}, "Save the names"))),
+    ...(game ? section("Index of characters", "A note that lists your NPCs, one [[link]] to a line. I only read it, and it stays on this computer.", index,
+      el("div", {class: "acts"}, el("button", {onclick: () => send({set: {npc_index: index.value}})}, "Save"), reset("npc_index"))) : []),
+    ...section("Backups", `Made every few hours while this page is open. They hold everything but the recordings. ${s.backup.last ? "Last one: " + s.backup.last + "." : "None yet."}`,
+      el("p", {}, s.backup.folder), el("div", {class: "acts"}, el("button", {onclick: () => send({backup: true})}, "Back up now"))),
+  ].filter(Boolean)));
+}
+$("settings").onclick = () => go(SETTINGS);
+
+/* ---- search everything ---- */
 function marked(text, marks) {
   const out = []; let at = 0;
   for (const [a, b] of marks) { out.push(text.slice(at, a), el("mark", {}, text.slice(a, b))); at = b; }
   return [...out, text.slice(at)];
 }
 async function drawSearch() {
-  const box = el("input", {type: "search", placeholder: "A name or a few words", "aria-label": "Search every session", autocomplete: "off"});
+  const box = el("input", {type: "search", placeholder: "A name or a few words", "aria-label": "Search everything", autocomplete: "off"});
   const who = el("select", {"aria-label": "Who said it"}), order = el("select", {"aria-label": "Order"},
     el("option", {value: "newest"}, "Newest first"), el("option", {value: "oldest"}, "Oldest first"));
   const info = el("span", {class: "hint", role: "status"}), list = el("div", {class: "page"});
@@ -729,7 +884,7 @@ async function drawSearch() {
     const mine = ++asked;
     if (!hunt.text.trim() && !hunt.who.startsWith("npc:")) {
       info.textContent = "";
-      list.replaceChildren(el("p", {class: "recap"}, "Find every time something was said, in all your sessions."),
+      list.replaceChildren(el("p", {class: "recap"}, "Find every time something was said, in all your recordings."),
         el("p", {class: "hint"}, "Several words are found when they are said close together. Put words in \u201Cquotes\u201D to find them in that order."));
       return;
     }
@@ -766,7 +921,7 @@ async function drawSearch() {
   box.oninput = () => { hunt.text = box.value; hunt.scroll = 0; clearTimeout(wait); wait = setTimeout(run, 200); };
   who.onchange = () => set({who: who.value});
   order.onchange = () => set({order: order.value});
-  main.replaceChildren(el("header", {}, el("h2", {}, "Search every session"), el("div", {class: "tools"}, box, who, order, info)), list);
+  main.replaceChildren(el("header", {}, el("h2", {}, "Search everything"), el("div", {class: "tools"}, box, who, order, info)), list);
   box.focus(); await run();
 }
 /* "Karl" becomes "Karl/carl": either will do. */
@@ -776,10 +931,10 @@ function withSpelling(text, {word, for: said}) {
 $("hunt").onclick = () => go(SEARCH);
 
 /* ---- character voices ---- */
-function drawVoices(all, openName = null) {
+function drawVoices({characters: all, index}, openName = null) {
   let find = "";
   const list = el("div"), names = el("datalist", {id: "allnpcs"}, ...all.map(c => el("option", {value: c.name})));
-  const note = (body, name) => guard(async () => drawVoices((await api("characters", body)).characters, name))();
+  const note = (body, name) => guard(async () => drawVoices(await api("characters", body), name))();
   const take = (c, k) => { const row = el("div", {class: "take"},
     el("button", {class: "row", onclick: () => play(k, false, row, k.session)},
       el("span", {class: "time"}, "\u25B6\uFE0E " + clock(k.end - k.start)),
@@ -800,10 +955,25 @@ function drawVoices(all, openName = null) {
     };
     const box = el("details", {class: "npc", ontoggle: () => box.open && fill()},
       el("summary", {}, el("b", {}, c.name),
-        el("span", {class: "hint"}, `${c.lines} ${c.lines === 1 ? "line" : "lines"} in ${c.sessions} ${c.sessions === 1 ? "session" : "sessions"}`),
+        el("span", {class: "hint"}, `${c.lines} ${c.lines === 1 ? "line" : "lines"} in ${c.sessions} ${c.sessions === 1 ? "recording" : "recordings"}`),
         c.maybe && el("button", {class: "plain", onclick: e => { e.preventDefault(); note({name: c.name, same: c.maybe}, c.maybe); }}, `Same as ${c.maybe}?`)), body);
     if (c.name === openName) { fill(); box.open = true; }
     return box;
+  };
+  const checks = () => {
+    if (!index) return [el("p", {class: "hint"}, "Keep an index of your NPCs in a note? Give me its place in Settings and I compare the names.")];
+    if (index.error) return [el("p", {class: "error"}, index.error)];
+    const {short, ask, new: fresh} = index, joined = n => all.find(c => c.name === n), count = n => { const c = joined(n); return `${c.lines} ${c.lines === 1 ? "line" : "lines"}`; };
+    const hear = n => joined(n).clips[0] && el("button", {class: "plain", onclick: () => play(joined(n).clips[0], false, null, joined(n).clips[0].session)}, "Hear");
+    return [el("h3", {}, "Compared with your index"),
+      el("p", {class: "hint"}, `${index.matched} names here are in your index as written. Joining changes the names here only, never your note.`),
+      ...short.map(x => el("div", {class: "as check-npc"}, el("span", {}, el("b", {}, x.name), ` is short for ${x.of[0]}?`), hear(x.name),
+        el("button", {onclick: () => note({name: x.name, same: x.of[0]})}, "Yes, join"), el("button", {class: "plain", onclick: () => note({own: x.name})}, "Someone else"))),
+      ...ask.map(x => el("div", {class: "as check-npc"}, el("span", {}, el("b", {}, x.name), ` (${count(x.name)}) may be:`), hear(x.name),
+        ...x.of.map(n => el("button", {onclick: () => note({name: x.name, same: n})}, n)), el("button", {class: "plain", onclick: () => note({own: x.name})}, "Someone else"))),
+      ...(fresh.length ? [el("details", {class: "npc"}, el("summary", {}, el("b", {}, "Not in your index"), el("span", {class: "hint"}, `${fresh.length} ${fresh.length === 1 ? "name" : "names"}`)),
+        el("div", {}, ...fresh.map(n => el("div", {class: "as"}, el("span", {}, n), el("span", {class: "hint"}, count(n)), hear(n)))))] : []),
+      el("h3", {}, "Every character")];
   };
   const fillList = () => list.replaceChildren(...all.filter(c => c.name.toLowerCase().includes(find)).map(card));
   const scroll = main.scrollTop;
@@ -811,9 +981,9 @@ function drawVoices(all, openName = null) {
     el("div", {class: "tools"}, el("input", {type: "search", placeholder: "Search characters", "aria-label": "Search characters",
       oninput: e => { find = e.target.value.trim().toLowerCase(); fillList(); }}),
       el("span", {class: "hint"}, "How you played each one. Pin the clips that sound most like them."))),
-    el("div", {class: "page"}, list, names));
+    el("div", {class: "page"}, ...checks(), list, names));
   fillList();
-  if (!all.length) list.append(el("p", {}, "Characters appear here once a session has a transcript."));
+  if (!all.length) list.append(el("p", {}, "Characters appear here once a recording has a transcript."));
   main.scrollTop = scroll;
 }
 $("voices").onclick = () => go(VOICES);
@@ -822,7 +992,10 @@ $("voices").onclick = () => go(VOICES);
 function drawOther(kind, s) {
   const start = (what, body = {}) => guard(async () => refresh(await on(current, what, body)));
   const box = (...kids) => main.replaceChildren(el("section", {class: "center"}, ...kids));
-  if (kind === "none") return box(el("h2", {}, state.sessions.length ? "Pick a session" : "No sessions yet"),
+  if (kind === "none" && !state.people.length) return box(el("h2", {}, "Who will I be listening to?"),
+    el("p", {}, "Say what you record and who is in the group. Then add a recording."),
+    el("div", {}, el("button", {class: "main", onclick: () => go(SETTINGS)}, "Set up the group")));
+  if (kind === "none") return box(el("h2", {}, state.sessions.length ? `Pick a ${one()}` : `No ${many()} yet`),
     el("p", {}, state.sessions.length ? "Click a line to hear it, then click who spoke." : "Add a recording to get started."));
   if (kind === "busy") {
     const bar = el("progress", {max: 1, "aria-label": "Progress"}); if (s.share !== null) bar.value = s.share;
@@ -830,7 +1003,7 @@ function drawOther(kind, s) {
     if (old && old.dataset.busy === s.id) { old.querySelector("p").textContent = s.doing; const b = old.querySelector("progress");
       s.share === null ? b.removeAttribute("value") : b.value = s.share; return; }
     box(el("h2", {}, s.title), el("p", {}, s.doing), bar,
-      el("p", {class: "hint"}, "You can close this page or read other sessions. Keep the laptop plugged in and awake."),
+      el("p", {class: "hint"}, "You can close this page or read other transcripts. Keep the laptop plugged in and awake."),
       el("div", {}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop")));
     main.firstChild.dataset.busy = s.id; return;
   }
@@ -838,7 +1011,7 @@ function drawOther(kind, s) {
   if (kind === "error") return box(el("h2", {}, s.title), el("p", {}, "This stopped with a problem:"),
     el("p", {class: "error"}, s.error), el("div", {}, el("button", {class: "main", onclick: again}, "Try again")));
   if (kind === "ready") return box(el("h2", {}, s.title), el("p", {}, "The voices are named. Next, write the transcript."),
-    el("p", {class: "hint"}, "To work out who was in character, this sends the words, never the audio, to Claude."),
+    el("p", {class: "hint"}, (state.words.game ? "To work out who was in character, this" : "To find lines that two people share, this") + " sends the words, never the audio, to Claude."),
     el("div", {}, el("button", {class: "main", onclick: again}, "Write the transcript")));
   box(el("h2", {}, s.title), el("p", {}, "Processing was interrupted. The finished parts are saved."),
     el("div", {}, el("button", {class: "main", onclick: again}, "Resume")));

@@ -8,7 +8,7 @@ from tablescribe.naming import name_voices
 from tablescribe.voices import VoiceLibrary
 from tests.fakes import FakeIO, FakePlayer
 
-CFG = TableConfig(dm="Dana", players={"Eli": "Orc", "Fay": "Elf"})
+CFG = TableConfig(kind="game", host="Dana", players={"Eli": "Orc", "Fay": "Elf"})
 # menu: 1 Dana, 2 Eli, 3 Fay, 4 two people, 5 skip
 
 

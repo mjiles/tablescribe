@@ -25,8 +25,9 @@ def _unit(x: np.ndarray) -> np.ndarray:
 class VoiceLibrary:
     """Embeddings per person, one stacked .npy file each under `root`."""
 
-    def __init__(self, root: Path):
-        self.root = Path(root)
+    def __init__(self, root: Path, only: list[str] | None = None):
+        """`only`: the group as it is now; anyone else's clips are kept but not used."""
+        self.root, self.only = Path(root), only
 
     def _path(self, person: str) -> Path:
         return self.root / _filename(person)
@@ -70,7 +71,8 @@ class VoiceLibrary:
     def people(self) -> list[str]:
         if not self.root.exists():
             return []
-        return sorted(unquote(p.stem) for p in self.root.glob("*.npy"))
+        names = (unquote(p.stem) for p in self.root.glob("*.npy"))
+        return sorted(n for n in names if self.only is None or n in self.only)
 
     def count(self, person: str) -> int:
         return len(self._load(person)) if self._path(person).exists() else 0

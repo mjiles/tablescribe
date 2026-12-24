@@ -13,7 +13,7 @@ from tablescribe.several import (apply_several, chance, find_several, load_chanc
 from tablescribe.voices import VoiceLibrary, apply_matches, chances
 from tests.fakes import FakeEmbedder
 
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle"})
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle"})
 A, B = np.eye(4)[0], np.eye(4)[1]
 
 

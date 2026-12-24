@@ -64,6 +64,16 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **The brief points at its sources.** Claude takes notes on each recording (kept until that transcript changes), then turns all notes into one page. A point that cites no real line is dropped.
 
+**One tool, four kinds of group.** The kind sets the words on the page, what Claude is told it is reading, and what a summary should remember. Only a game has roles, characters and a spotlight. A `table.toml` with `dm` in it, from before this, is still a game.
+
+**The words are a second witness, not a second score.** Claude reads a transcript with no names on it and points only at lines whose words show who is talking. On two sessions with 19 of these lines known by ear, it was right on 15, never named the wrong person, and in the other 4 more than one person was talking. Where one clear voice was heard, the two agreed on 58 of 62. That is too few to turn into a percentage, so the page shows the evidence instead. Asked about everyone, nine in ten of the lines it found in a game were the DM's, so there it looks for players only. Where voice and words disagree, the user is asked.
+
+**A write-up is about what someone does.** Claude is told to describe how a person takes part, never what they are like, and a point that cites no real line is dropped.
+
+**Volume is levelled per person, not per clip.** Each voice is measured once over about 40 clear lines and moved toward one level, at most 9 dB, so a whisper still sounds like one. A limiter keeps peaks from clipping. Only the clip that is played changes, never the recording.
+
+**Settings offer choices that were measured.** On the two answer keys, being careful before naming gave 1% and 6% wrong names against 4% and 9% normally, and 6% and 11% when eager; lines left unsure went the other way.
+
 **Uncertainty is shown, never guessed.** Unknown voices stay `Unknown voice`. Overlap is `[crosstalk]`. A close call between two people is `[unclear: A or B]`.
 
 **Players do nothing.** The only human input is the person running the tool naming voices and reviewing flags.

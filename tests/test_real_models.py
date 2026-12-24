@@ -22,7 +22,7 @@ pytestmark = [
 
 
 def test_real_pipeline_on_short_clip(tmp_path):
-    cfg = TableConfig(dm="Dana", players={"Eli": "Orc"})
+    cfg = TableConfig(kind="game", host="Dana", players={"Eli": "Orc"})
     t, d, e, *_ = default_deps(cfg)
     sess = Session(tmp_path / "s")
     run_session(Path(os.environ["TABLESCRIBE_TEST_CLIP"]), sess, cfg,

@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import threading
+import time
 import webbrowser
 from collections import Counter
 from dataclasses import dataclass
@@ -22,8 +23,8 @@ import soundfile as sf
 
 from tablescribe.archive import Session
 from tablescribe.audio import clip_bounds, read_clip
-from tablescribe.backup import make_backup
-from tablescribe.brief import as_text, is_outdated, load_brief, recordings
+from tablescribe.backup import default_folder, make_backup
+from tablescribe.brief import as_text, heading, is_outdated, load_brief, recordings
 from tablescribe.brief import progress as brief_progress
 from tablescribe.characters import collect, load_notes, save_notes
 from tablescribe.cli import _SAFE_ID, session_id_for
@@ -32,18 +33,25 @@ from tablescribe.evaluate import GoldLine, answer_key_ids, load_gold, score
 from tablescribe.flags import GUEST, is_reviewed
 from tablescribe.gold import CROSSTALK, NOBODY, UNSURE, _save, pick_stretch
 from tablescribe.jobs import Jobs, progress
+from tablescribe.kinds import KINDS
 from tablescribe.models import Segment, load_segments, save_json
+from tablescribe.npc_index import compare, read_index
+from tablescribe.people import People, matching_prints
+from tablescribe.people import progress as people_progress
 from tablescribe.naming import NamingRound, table_members
 from tablescribe.output import to_markdown
-from tablescribe.pipeline import Settings, load_embeddings, load_short, readiness, rematch
+from tablescribe.pipeline import Settings, load_embeddings, readiness, rematch
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
 from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
 from tablescribe.search import Library
 from tablescribe.send import SendError, parts_of, send, session_number
+from tablescribe.send import title_for as _title
+from tablescribe.settings import BadSetting, choose, load_choices, load_config, take_back
 from tablescribe.several import load_chances
 from tablescribe.spotlight import report
 from tablescribe.voices import VoiceLibrary, chances
+from tablescribe.volume import gains, measure, shape
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
@@ -52,6 +60,7 @@ AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
 MAX_JSON = 100_000
 SEVERAL_PEOPLE = "Several at once"
 BRIEF = "~brief"  # the brief's place in the job list; not a possible session name
+PERSON = "~person:"  # followed by who the write-up is about
 BACKUP_EVERY_S = 6 * 3600
 
 
@@ -61,16 +70,6 @@ class Problem(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
-
-
-def title_for(sid: str) -> str:
-    m = re.fullmatch(r"s0*(\d+)(?:-p(\d+))?(?:-(.+))?", sid)
-    if not m:
-        return sid
-    title = f"Session {m.group(1)}"
-    if m.group(2):
-        title += f", part {m.group(2)}"
-    return title + (f" ({m.group(3).replace('-', ' ')})" if m.group(3) else "")
 
 
 def _sort_key(sid: str):
@@ -134,23 +133,40 @@ class App:
     """What the page can ask for. Calls are serialised by `lock`."""
 
     def __init__(self, data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary):
-        self.data, self.cfg, self.lib = Path(data), cfg, lib
-        self.members = table_members(cfg)
+        self.data, self.table_file, self.lib = Path(data), Path(table), lib
         self.jobs = Jobs(self.data, table)
-        self.library = Library(self.data, cfg.part_order)
         self.lock = threading.RLock()
+        self._use(cfg)
         self._open: dict[str, _Open] = {}
         self._naming: dict[str, _Naming] = {}
         self._counts: dict[str, tuple[tuple, dict]] = {}
+
+    def _use(self, cfg: TableConfig) -> None:
+        was = getattr(self, "cfg", None)
+        same = was and (was.kind, was.host, was.players) == (cfg.kind, cfg.host, cfg.players)
+        self.cfg, self.members = cfg, table_members(cfg)
+        self.lib.only = self.members or None
+        if same:  # what was read stays read: a volume slider must answer at once
+            self.people.cfg = cfg
+            return
+        read = self.people.files if was else {}
+        self.library = Library(self.data, cfg.part_order)
+        self.people = People(self.data, cfg, self.lib)
+        self.people.files = read
+        self._levels: dict[str, float] | None = None
+        self._spoken: dict[str, tuple[int, list[Segment]]] = {}
+
+    def title(self, sid: str) -> str:
+        return _title(sid, self.cfg.words.one)
 
     # ---- sessions ----
 
     def session(self, sid: str, must_exist: bool = True) -> Session:
         if not _SAFE_ID.fullmatch(sid) or ".." in sid:
-            raise Problem("That is not a session name.")
+            raise Problem("That is not a recording's name.")
         sess = Session(self.data / "sessions" / sid)
         if must_exist and not sess.root.is_dir():
-            raise Problem("There is no such session.", 404)
+            raise Problem("There is no such recording.", 404)
         return sess
 
     def _upload(self, sid: str) -> Path | None:
@@ -175,7 +191,7 @@ class App:
                    "missingRoles": sum(s.role is None and s.person is not None
                                        and "unclear-role" not in s.flags for s in segs)}
         elif key[1]:
-            r = readiness(load_segments(sess.matched), self.cfg, self.lib, Settings())
+            r = readiness(load_segments(sess.matched), self.cfg, self.lib, Settings.of(self.cfg))
             out = {"state": "ready" if r.ready_for_roles else "naming",
                    "unknown": round(r.unknown_share, 3), "missing": r.missing_voices}
         self._counts[sid] = (key, out)
@@ -189,10 +205,10 @@ class App:
             if not p.is_dir() or not _SAFE_ID.fullmatch(p.name):
                 continue
             sess = Session(p)
-            item = {"id": p.name, "title": title_for(p.name), **self._summary(p.name, sess)}
+            item = {"id": p.name, "title": self.title(p.name), **self._summary(p.name, sess)}
             if job and job["sid"] == p.name:
                 what, share = progress(sess)
-                doing = {"finish": "Working out roles", "summary": "Writing the summary"}
+                doing = {"finish": "Working out roles" if self.cfg.game else "Writing it up", "summary": "Writing the summary"}
                 item.update(busy=True, kind=job["kind"], doing=doing.get(job["kind"], what),
                             share=None if job["kind"] in doing else round(share, 3))
             elif p.name in self.jobs.failed:
@@ -204,28 +220,29 @@ class App:
                     pass  # still being read: next time
             sessions.append(item)
         writing = bool(job and job["sid"] == BRIEF)
+        about = job["sid"][len(PERSON):] if job and job["sid"].startswith(PERSON) else ""
+        words, failed = self.cfg.words, self.jobs.failed
         return {"brief": {"busy": writing, "error": self.jobs.failed.get(BRIEF, ""),
                           "share": round(brief_progress(self.data, self.cfg), 3) if writing else 0},
-                "sessions": sessions, "people": self.members, "characters": self.cfg.players,
-                "dm": self.cfg.dm, "working": bool(job),
+                "person": {"busy": about, "share": round(people_progress(self.data), 3) if about else 0,
+                           "errors": {k[len(PERSON):]: v for k, v in failed.items() if k.startswith(PERSON)}},
+                "words": {"one": words.one, "many": words.many, "host": words.host, "game": words.game,
+                          "overview": words.overview, "parts": words.parts, "kind": words.id},
+                "sessions": sessions, "people": self.members,
+                "characters": {p: c for p, c in self.cfg.players.items() if c} if words.game else {},
+                "dm": self.cfg.host if words.game else None, "host": self.cfg.host, "working": bool(job),
                 "vault": bool(self.cfg.transcripts)}
 
     def _not_busy(self, sid: str) -> None:
         job = self.jobs.current()
         if job and job["sid"] == sid and job["kind"] != "summary":  # that only reads
-            raise Problem("This session is being worked on. Try again when it is done.", 409)
+            raise Problem("This recording is being worked on. Try again when it is done.", 409)
 
     # ---- reading and correcting ----
 
     def _stored_print(self, sess: Session, segments: list[Segment]):
         """(voiceprints by line, line -> the one that may teach, or None)."""
-        any_line = {s.id: s for s in segments}
-        saved = ({s.id: s for s in load_segments(sess.segments)}
-                 if sess.done("segments") and sess.done("embeddings") else {})
-        # ids only match while the lines are the same
-        embs = {i: v for i, v in ({**load_short(sess), **load_embeddings(sess)} if saved else {}).items()
-                if any_line.get(i) is not None and i in saved
-                and (saved[i].start, saved[i].end) == (any_line[i].start, any_line[i].end)}
+        embs = matching_prints(sess, segments)
         blocked = answer_key_ids(sess.root, segments)
 
         def stored(seg: Segment) -> np.ndarray | None:
@@ -240,7 +257,7 @@ class App:
     def _opened(self, sid: str) -> _Open:
         sess = self.session(sid)
         if not sess.done("labeled"):
-            raise Problem("This session has no transcript yet.", 404)
+            raise Problem("This recording has no transcript yet.", 404)
         version = sess.labeled_json.stat().st_mtime_ns
         have = self._open.get(sid)
         if have is None or have.version != version:  # changed by another command: read again
@@ -270,7 +287,7 @@ class App:
     def transcript(self, sid: str) -> dict:
         o = self._opened(sid)
         sure = chances(o.book.segments, o.embs, self.lib, o.shared)
-        return {"id": sid, "title": title_for(sid),
+        return {"id": sid, "title": self.title(sid),
                 "names": self._npc_names(o.book.segments),
                 "lines": [self._line(o, s, sure) for s in o.book.segments]}
 
@@ -284,6 +301,9 @@ class App:
 
     def send(self, sid: str, body: dict) -> dict:
         self.session(sid)
+        if not self.cfg.transcripts:
+            raise Problem("No vault is set up. Add the transcripts folder to table.toml "
+                          "under [obsidian].")
         if session_number(sid) is not None:
             for part in parts_of(self.data, sid, []):
                 self._not_busy(part)  # its transcript is about to change
@@ -427,7 +447,7 @@ class App:
         span = pick_stretch(load_segments(sess.matched), heard)
         if span is None:
             raise Problem("There is no six-minute stretch here that I have not learned from. "
-                          "Try another session.")
+                          "Try another recording.")
         path = sess.root / "gold-plan.json"
         path.write_text(json.dumps({"start": span[0], "end": span[1]}), encoding="utf-8")
         self._open.pop(sid, None)  # these lines may not teach from now on
@@ -473,12 +493,12 @@ class App:
         self._not_busy(sid)
         o, sess = self._opened(sid), self.session(sid)
         if not (sess.done("matched") and sess.done("embeddings")):
-            raise Problem("The voiceprints for this session are missing.")
+            raise Problem("The voiceprints for this recording are missing.")
         matched = load_segments(sess.matched)
         if [(s.id, s.start, s.end) for s in matched] != [
                 (s.id, s.start, s.end) for s in o.book.segments]:
             raise Problem("This transcript is older than its voice matching. Update it first.")
-        rematch(sess, matched, self.lib, Settings())
+        rematch(sess, matched, self.lib, Settings.of(self.cfg))
         shutil.copy2(sess.labeled_json, sess.root / "labeled.before-recheck.json")
         changed = []
         for new in matched:
@@ -499,30 +519,46 @@ class App:
         return {"changed": changed, "alone": alone,
                 "together": sum(is_reviewed(s) for s in o.book.segments) - alone}
 
-    # ---- for the DM, across sessions ----
+    # ---- across recordings ----
 
     def table(self) -> dict:
         """The spotlight report, and the last brief with where each point comes from."""
         saved = load_brief(self.data)
         if saved:
-            saved = {**saved, "text": as_text(saved),
+            saved = {**saved, "text": as_text(saved), "heading": heading(saved),
                      "outdated": is_outdated(self.data, self.cfg, saved)}
         got = report(self.data, self.cfg, self.lib)
         for s in got["sessions"]:
             for x in [s["monologue"], *s["players"]]:
                 if x:
-                    x["title"] = title_for(x["session"])
+                    x["title"] = self.title(x["session"])
         return {"brief": saved, "spotlight": got, "any": bool(recordings(self.data, self.cfg))}
 
     def write_brief(self) -> dict:
         if not recordings(self.data, self.cfg):
-            raise Problem("There is no finished session yet.")
+            raise Problem("There is no finished transcript yet.")
         return self._start(BRIEF, ["brief"])
+
+    # ---- one person ----
+
+    def person(self, who: str) -> dict:
+        if who not in self.members:
+            raise Problem("There is nobody by that name.", 404)
+        return self.people.person(who)
+
+    def write_person(self, body: dict) -> dict:
+        who = body.get("who")
+        if who not in self.members:
+            raise Problem("There is nobody by that name.", 404)
+        if not recordings(self.data, self.cfg):
+            raise Problem("There is no finished transcript yet.")
+        # "--" keeps a name that starts with a dash from being taken for an option
+        return self._start(PERSON + who, ["person", *(["--all"] if body.get("all") else [])], who)
 
     def search(self, text: str, who: str = "", oldest_first: bool = False) -> dict:
         got = self.library.search(text[:200], who, oldest_first)
         return {"total": got.total, "sessions": got.sessions, "alike": got.alike, "voices": got.voices,
-                "moments": [{"session": m.session, "title": title_for(m.session), "lines": [
+                "moments": [{"session": m.session, "title": self.title(m.session), "lines": [
                     {"start": s.start, "end": s.end, "text": s.text, "marks": marks,
                      "who": _who(s), "role": _role(s), "note": _note(s)}
                     for s, marks in m.lines]} for m in got.moments]}
@@ -530,20 +566,37 @@ class App:
     # ---- character voices ----
 
     def characters(self) -> dict:
-        found = collect(self.data, self.cfg.dm)
+        found = collect(self.data, self.cfg.host) if self.cfg.game else []
         for c in found:
             for clip in c["clips"]:
-                clip["title"] = title_for(clip["session"])
-        return {"characters": found}
+                clip["title"] = self.title(clip["session"])
+        return {"characters": found, "index": self._index([c["name"] for c in found])}
+
+    def _index(self, found: list[str]) -> dict | None:
+        """How the names compare with the index note, if there is one. Reads it, never writes."""
+        if not self.cfg.game or not self.cfg.npc_index:
+            return None
+        try:
+            names = read_index(Path(self.cfg.npc_index))
+        except (OSError, UnicodeDecodeError):
+            return {"error": "The index note could not be read. Check where it is in Settings."}
+        own = load_notes(self.data)["own"]
+        got = compare(found, names, {n.casefold() for n in own})
+        return {"size": len(names), "matched": sum(v["is"] == "same" for v in got.values()),
+                "short": [{"name": n, "of": v["of"]} for n, v in got.items() if v["is"] == "short"],
+                "ask": [{"name": n, "of": v["of"]} for n, v in got.items() if v["is"] == "ask"],
+                "new": [n for n, v in got.items() if v["is"] == "new"]}
 
     def note_character(self, body: dict) -> dict:
         """{"pin": [session, start]} toggles a clip; {"name", "same"} joins two names,
-        and separates them again when "same" is null."""
+        and separates them again when "same" is null; {"own": name} says it is nobody else."""
         notes, pin = load_notes(self.data), body.get("pin")
         name, same = body.get("name"), body.get("same")
         if (isinstance(pin, list) and len(pin) == 2 and isinstance(pin[0], str)
                 and isinstance(pin[1], (int, float))):
             notes["pins"].remove(pin) if pin in notes["pins"] else notes["pins"].append(pin)
+        elif isinstance(own := body.get("own"), str) and own.strip():
+            notes["own"] = [n for n in notes["own"] if n != own] + [own]
         elif isinstance(name, str) and same is None and name in notes["same"]:
             del notes["same"][name]
         elif isinstance(name, str) and isinstance(same, str) and name.strip() and same.strip() \
@@ -568,7 +621,7 @@ class App:
     def clip(self, sid: str, start: float, end: float, around: bool) -> bytes:
         sess = self.session(sid)
         if not sess.done("audio"):
-            raise Problem("The audio for this session is missing.", 404)
+            raise Problem("The audio for this recording is missing.", 404)
         if not (0 <= start <= end < float("inf")):
             raise Problem("That is not a stretch of the recording.")
         end = max(end, start + MIN_CLIP_S)  # some words are saved with no length at all
@@ -576,9 +629,72 @@ class App:
         a, b = clip_bounds(start, min(end, start + MAX_CLIP_S), CONTEXT_S if around else LINE_PAD_S,
                            info.frames / info.samplerate)
         samples, sr = read_clip(sess.audio, a, b)
+        try:
+            samples = shape(samples, sr, a, self._spoken_lines(sess), self._gains())
+        except (OSError, ValueError, KeyError):
+            pass  # better at its own volume than not at all
         out = io.BytesIO()
         sf.write(out, samples, sr, format="WAV", subtype="PCM_16")
         return out.getvalue()
+
+    def _spoken_lines(self, sess: Session) -> list[Segment]:
+        """Who speaks when, for the volume. Read apart from corrections: clips do not wait."""
+        path = sess.labeled_json
+        if not path.exists():
+            return []
+        version, have = path.stat().st_mtime_ns, self._spoken.get(sess.root.name)
+        if have is None or have[0] != version:
+            have = self._spoken[sess.root.name] = (version, load_segments(path))
+        return have[1]
+
+    def _gains(self) -> dict[str, float]:
+        cfg = self.cfg
+        if cfg.even and self._levels is None:
+            self._levels = measure(self.data, self.members)
+        return gains(self._levels or {}, cfg.even, cfg.volume, self.members)
+
+    # ---- settings ----
+
+    def settings(self) -> dict:
+        folder, cfg, chosen = default_folder(self.data), self.cfg, load_choices(self.data)
+        zips = sorted(folder.glob("tablescribe-*.zip")) if folder.is_dir() else []
+        samples = {p: clip for p in self.members if (clip := self.people.sample(p))}
+        return {"kinds": [{"id": k.id, "name": k.name, "host": k.host} for k in KINDS.values()],
+                "kind": cfg.kind, "host": cfg.host, "players": cfg.players,
+                "glossary": cfg.glossary, "naming": cfg.naming, "sharing": cfg.sharing,
+                "even": cfg.even, "volume": cfg.volume, "npc_index": cfg.npc_index or "",
+                "chosen": sorted(chosen), "file": self.table_file.exists(), "samples": samples,
+                "backup": {"folder": str(folder), "last": time.strftime(
+                    "%Y-%m-%d %H:%M", time.localtime(zips[-1].stat().st_mtime)) if zips else ""}}
+
+    def change_settings(self, body: dict) -> dict:
+        """{"set": {name: value}} or {"reset": [names]} or {"backup": true}."""
+        if body.get("backup"):
+            try:
+                make_backup(self.data, self.table_file)
+            except OSError as e:
+                raise Problem(f"The backup could not be made: {e}") from None
+            return self.settings()
+        change, back = body.get("set", {}), body.get("reset", [])
+        if not isinstance(change, dict) or not isinstance(back, list):
+            raise Problem("Bad request.")
+        group = {"kind", "host", "players"}
+        if (group & set(change) or group & set(back)) and self.jobs.current():
+            raise Problem("A recording is being worked on. Change the group when it is done.", 409)
+        try:
+            for k, v in change.items():
+                choose(self.data, self.table_file, k, v)
+            if back:
+                take_back(self.data, *map(str, back))
+            cfg = load_config(self.data, self.table_file)
+        except (BadSetting, ValueError) as e:
+            raise Problem(str(e)) from None
+        self._use(cfg)
+        if group & set(change) or group & set(back):
+            self._open.clear()
+            self._naming.clear()
+            self._counts.clear()
+        return self.settings()
 
     # ---- naming new voices ----
 
@@ -587,7 +703,7 @@ class App:
         return {"clip": c and {"start": c.start, "end": c.end, "text": c.text},
                 "asked": len(n.named), "undo": bool(n.named),
                 "people": {p: self.lib.count(p) for p in self.members},
-                "enough": Settings().min_clips}
+                "enough": Settings.of(self.cfg).min_clips}
 
     def naming(self, sid: str) -> dict:
         self._not_busy(sid)
@@ -631,16 +747,16 @@ class App:
     def end_naming(self, sid: str, body: dict) -> dict:
         self.naming(sid)
         n, sess = self._naming.pop(sid), self.session(sid)
-        rematch(sess, n.segments, self.lib, Settings())
+        rematch(sess, n.segments, self.lib, Settings.of(self.cfg))
         save_json(sess.matched, n.segments)
         return self.state()
 
     # ---- heavy work ----
 
-    def _start(self, sid: str, args: list[str]) -> dict:
+    def _start(self, sid: str, args: list[str], name: str | None = None) -> dict:
         self._naming.pop(sid, None)
         try:
-            self.jobs.start(sid, args)
+            self.jobs.start(sid, args, *([name] if name else []))
         except RuntimeError as e:
             raise Problem(str(e), 409) from None
         return self.state()
@@ -668,7 +784,9 @@ class App:
             raise Problem("That does not look like a recording. Use an m4a, mp3 or wav file.")
         sid = session_id_for((name.strip() or Path(filename).stem) + ext)
         if self.session(sid, must_exist=False).root.exists():
-            raise Problem(f"{title_for(sid)} already exists. Give this one another name.", 409)
+            raise Problem(f"{self.title(sid)} already exists. Give this one another name.", 409)
+        if not self.members:
+            raise Problem("First say who is in the group, in Settings.")
         if self.jobs.current():
             raise Problem("Another recording is being processed. Add this one when it is done.", 409)
         return sid, ext
@@ -799,9 +917,13 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 with app.lock:
                     out = app.state()
                 return self._json(out)
-            if parts in (["api", "characters"], ["api", "table"]):
+            if len(parts) == 2 and parts[0] == "api" and parts[1] in ("characters", "table", "settings"):
                 with app.lock:
-                    out = app.characters() if parts[1] == "characters" else app.table()
+                    out = getattr(app, parts[1])()
+                return self._json(out)
+            if parts == ["api", "person"]:
+                with app.lock:
+                    out = app.person(q.get("who", ""))
                 return self._json(out)
             if parts == ["api", "search"]:
                 with app.lock:
@@ -849,9 +971,11 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 raise Problem("Bad request.") from None
             if not isinstance(body, dict):
                 raise Problem("Bad request.")
-            if parts == ["api", "characters"]:
+            change = {"characters": app.note_character, "settings": app.change_settings,
+                      "person": app.write_person}.get(parts[-1] if parts else "")
+            if len(parts) == 2 and parts[0] == "api" and change:
                 with app.lock:
-                    return self._json(app.note_character(body))
+                    return self._json(change(body))
             if parts == ["api", "brief"]:
                 with app.lock:
                     return self._json(app.write_brief())

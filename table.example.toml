@@ -1,17 +1,18 @@
-# Copy to table.toml (ignored by git) and fill in your own table.
-# Names below are invented.
-dm = "Dana"
-glossary = ["Grimsby", "Thistle", "Brindle", "Corvin", "Maren", "Ashenvale"]
+# Copy to table.toml (ignored by git) and fill in your own group. The Settings page can
+# set all of this too. Names below are invented.
+kind = "meeting"  # conversation, meeting, interview or game
+host = "Dana"     # who runs it; leave out if nobody does
+people = ["Robin", "Sam", "Alex", "Jo"]
+glossary = ["Varnholt", "Ashenvale"]  # names and unusual words to listen for
 
-# person = character
-[players]
-Robin = "Thistle"
-Sam = "Brindle"
-Alex = "Corvin"
-Jo = "Maren"
+# For a game, use kind = "game" and give each person's character instead of `people`:
+# [players]
+# Robin = "Thistle"
+# Sam = "Brindle"
 
-# Optional: where `tablescribe send` saves transcripts, for the DM Focus sidebar.
-# part_order is only needed when a session's recordings are not numbered (-p1, -p2).
+# Optional: where `tablescribe send` saves transcripts, and a note that lists the game's
+# characters. part_order is only needed when parts are not numbered (-p1, -p2).
 # [obsidian]
 # transcripts = 'C:\Vault\Transcripts'
+# npc_index = 'C:\Vault\Index.md'
 # part_order = ["s11-extra-b", "s11-extra-a", "s11"]

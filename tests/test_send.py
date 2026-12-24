@@ -23,7 +23,7 @@ def rec(data, sid, person="Dana", seconds=60, labeled=True, **kw):
 @pytest.fixture
 def table(tmp_path):
     (tmp_path / "vault").mkdir()
-    return tmp_path / "data", TableConfig(dm="Dana", transcripts=str(tmp_path / "vault"))
+    return tmp_path / "data", TableConfig(kind="game", host="Dana", transcripts=str(tmp_path / "vault"))
 
 
 def test_one_recording_becomes_a_note_dm_focus_can_read(table):
@@ -86,9 +86,9 @@ def test_plain_refusals(table, tmp_path):
     with pytest.raises(SendError, match="session number"):
         send(data, "the-heist", cfg)
     with pytest.raises(SendError, match="No vault"):
-        send(data, "s04", TableConfig(dm="Dana"))
+        send(data, "s04", TableConfig(kind="game", host="Dana"))
     with pytest.raises(SendError, match="not there"):
-        send(data, "s04", TableConfig(dm="Dana", transcripts=str(tmp_path / "gone")))
+        send(data, "s04", TableConfig(kind="game", host="Dana", transcripts=str(tmp_path / "gone")))
 
 
 def test_settings_are_read_and_survive_a_glossary_change(tmp_path):

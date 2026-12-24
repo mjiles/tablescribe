@@ -94,7 +94,7 @@ def build_prompt(segments: list[Segment], cfg: TableConfig,
                + "\n".join(_line(s) for s in context) + "\n\n")
     return (
         "You label lines of a tabletop role-playing session transcript. Use the text only.\n"
-        f"The DM is {cfg.dm}. Players and their characters:\n{players}\n"
+        f"The DM is {cfg.host}. Players and their characters:\n{players}\n"
         f"Known names (correct misspellings of these only): {glossary}\n\n"
         "Each input line is `id | person | text`. For every line give a role:\n"
         '- "narration": the DM describing the world\n'
@@ -114,7 +114,7 @@ def build_prompt(segments: list[Segment], cfg: TableConfig,
         "npc:<Name>, with the name taken from context (an earlier \"and Grimsby is like...\", who "
         "the players are talking to). If the character has no name, describe them briefly, "
         'for example "npc:guard".\n'
-        f"Only {cfg.dm} (the DM) may have narration or npc roles. A player's line can only be "
+        f"Only {cfg.host} (the DM) may have narration or npc roles. A player's line can only be "
         "pc:<their own character>, ooc or unclear. Lines whose person is `unknown` can only be "
         "unclear. Never guess who is speaking and never change the person.\n"
         "Keep the text exactly as given; change it only to correct the spelling of a known name.\n"
@@ -128,7 +128,7 @@ def _allowed(seg: Segment, cfg: TableConfig) -> tuple[set[str], str | None]:
     """(fixed allowed roles, allowed prefix) for this segment's speaker."""
     if seg.person is None:
         return {"unclear"}, None
-    if seg.person == cfg.dm:
+    if seg.person == cfg.host:
         return {"narration", "ooc", "unclear"}, "npc:"
     pc = cfg.players.get(seg.person)
     base = {"ooc", "unclear"}

@@ -14,11 +14,12 @@ from tablescribe import jobs as jobs_mod
 from tablescribe.archive import Session
 from tablescribe.config import TableConfig
 from tablescribe.models import Segment, load_segments, save_json
-from tablescribe.ui import App, Problem, is_uncertain, make_server, title_for
+from tablescribe.send import title_for
+from tablescribe.ui import App, Problem, is_uncertain, make_server
 from tablescribe.voices import VoiceLibrary
 
 SR = 16000
-CFG = TableConfig(dm="Dana", players={"Robin": "Thistle", "Sam": "Brindle"})
+CFG = TableConfig(kind="game", host="Dana", players={"Robin": "Thistle", "Sam": "Brindle"})
 
 
 def seg(i, start, person="Dana", dur=2.0, **kw):
@@ -45,7 +46,9 @@ def app(tmp_path):
     make_session(data, "s04", [seg(0, 1.0, role="narration"), seg(1, 4.0, None, flags=["unknown-voice"]),
                                seg(2, 8.0, "Robin", role="pc:Thistle", flags=["crosstalk"]),
                                seg(3, 12.0, "Sam", dur=0.5, flags=["unclear:Sam|Robin"])])
-    return App(data, tmp_path / "table.toml", CFG, VoiceLibrary(data / "voices"))
+    table = tmp_path / "table.toml"
+    table.write_text('dm = "Dana"\n[players]\nRobin = "Thistle"\nSam = "Brindle"\n', encoding="utf-8")
+    return App(data, table, CFG, VoiceLibrary(data / "voices"))
 
 
 @pytest.fixture
@@ -77,7 +80,7 @@ def test_send_saves_a_note_and_is_only_offered_with_a_vault(app, web, tmp_path):
     status, out = web("POST", "/api/sessions/s04/send", {}, web.key)
     assert status == 400 and "No vault" in json.loads(out)["error"]
     (tmp_path / "vault").mkdir()
-    app.cfg = TableConfig(dm="Dana", players=CFG.players, transcripts=str(tmp_path / "vault"))
+    app.cfg = TableConfig(kind="game", host="Dana", players=CFG.players, transcripts=str(tmp_path / "vault"))
     assert app.state()["vault"] is True
     status, out = web("POST", "/api/sessions/s04/send", {}, web.key)
     assert (status, json.loads(out)) == (200, {"note": "Session 4 Transcript", "changed": True, "parts": 1})
@@ -541,7 +544,7 @@ def test_talk_does_not_credit_a_shared_line_to_one_person(tmp_path):
 
 def test_the_dm_page_shows_the_report_and_starts_the_brief(app, monkeypatch):
     got = app.table()
-    assert got["brief"] is None and got["any"] and got["spotlight"]["sessions"][0]["number"] == 4
+    assert got["brief"] is None and got["any"] and got["spotlight"]["sessions"][0]["name"] == "Session 4"
     started = []
     monkeypatch.setattr(app.jobs, "start", lambda sid, args: started.append((sid, args)))
     assert app.write_brief()["brief"] == {"busy": False, "error": "", "share": 0}
@@ -567,3 +570,65 @@ def test_search_finds_lines_in_every_session(app, web):
     assert got["moments"][1]["lines"][1]["note"] == "Not sure who"
     assert json.loads(web("GET", "/api/search?q=words&who=Sam")[1])["total"] == 2
     assert json.loads(web("GET", "/api/search")[1])["total"] == 0
+
+
+# ---- people, settings, the index ----
+
+def test_settings_change_the_words_and_can_be_reset(app, web):
+    status, out = web("POST", "/api/settings", {"set": {"kind": "meeting"}}, web.key)
+    assert status == 200 and json.loads(out)["kind"] == "meeting"
+    s = app.state()
+    assert s["sessions"][0]["title"] == "Meeting 4" and s["dm"] is None and s["characters"] == {}
+    assert app.characters()["characters"] == []
+    assert web("POST", "/api/settings", {"set": {"kind": "party"}}, web.key)[0] == 400
+    assert web("POST", "/api/settings", {"set": {"kind": "game"}})[0] == 403
+
+
+def test_someone_taken_out_is_no_longer_matched(app):
+    for p in ("Robin", "Sam"):
+        app.lib.add(p, np.eye(8)[0])
+    app.change_settings({"set": {"host": "Dana", "players": {"Robin": "Thistle"}}})
+    assert app.state()["people"] == ["Dana", "Robin"] and app.lib.people() == ["Robin"] and app.lib.count("Sam") == 1
+
+
+def test_the_group_waits_for_a_running_recording(app, monkeypatch):
+    monkeypatch.setattr(app.jobs, "current", lambda: {"sid": "s09", "kind": "run"})
+    with pytest.raises(Problem, match="when it is done"):
+        app.change_settings({"set": {"kind": "meeting"}})
+    app.change_settings({"set": {"volume": {"Robin": 2}}})
+
+
+def test_a_person_has_a_page_and_a_write_up_can_be_started(app, web, monkeypatch):
+    assert json.loads(web("GET", "/api/person?who=Robin")[1])["character"] == "Thistle"
+    assert web("GET", "/api/person?who=Nobody")[0] == 404
+    started = []
+    monkeypatch.setattr(app.jobs, "start", lambda *a: started.append(a))
+    assert web("POST", "/api/person", {"who": "Robin", "all": True}, web.key)[0] == 200
+    assert started == [("~person:Robin", ["person", "--all"], "Robin")]
+
+
+def test_names_are_compared_with_the_index(app, tmp_path):
+    note = tmp_path / "index.md"
+    note.write_text("- [[Grimsby Holt]]\n", encoding="utf-8")
+    app.role("s04", {"line": 0, "role": "npc:Grimsby"})
+    assert app.characters()["index"] is None
+    app.change_settings({"set": {"npc_index": str(note)}})
+    assert app.characters()["index"]["short"] == [{"name": "Grimsby", "of": ["Grimsby Holt"]}]
+    got = app.note_character({"name": "Grimsby", "same": "Grimsby Holt"})
+    assert got["index"]["short"] == [] and got["characters"][0]["name"] == "Grimsby Holt"
+    note.unlink()
+    app.cfg.npc_index = str(note)
+    assert "could not be read" in app.characters()["index"]["error"]
+
+
+def test_a_clip_is_played_at_the_persons_volume(app):
+    path = app.session("s04").audio
+    sf.write(path, np.full(SR * 60, 0.05, dtype="float32"), SR)
+    was = path.read_bytes()
+
+    def level():
+        return float(np.abs(sf.read(io.BytesIO(app.clip("s04", 8.0, 10.0, False)))[0]).max())
+    app.change_settings({"set": {"even": False}})
+    assert abs(level() - 0.05) < 0.001
+    app.change_settings({"set": {"volume": {"Robin": 6}}})
+    assert abs(level() - 0.1) < 0.002 and path.read_bytes() == was
