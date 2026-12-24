@@ -381,11 +381,11 @@ def test_unusable_summary_is_an_error_and_keeps_the_old_one(app):
     assert app.summary("s04")["summary"]["recap"] == "They found the door."
 
 
-def test_summary_prompt_leaves_out_table_talk_and_marks_doubt():
+def test_summary_prompt_marks_table_talk_and_doubt():
     from tablescribe.summary import build_prompt
     p = build_prompt([seg(0, 1.0, role="ooc"), seg(1, 4.0, None),
                       seg(2, 8.0, "Sam", flags=["unclear:Sam|Robin"])], CFG)
-    assert "words 0" not in p and "{?voice unknown}" in p and "{?Sam and maybe Robin}" in p
+    assert "Dana — out of character | words 0" in p and "{?voice unknown}" in p and "{?Sam and maybe Robin}" in p
 
 
 def test_teaching_lines_want_one_clear_little_known_voice(app):
@@ -524,3 +524,34 @@ def test_a_shared_line_asks_who_and_offers_no_single_name(app):
     got = app.transcript("s04")["lines"][0]
     assert got["note"] == "Several people" and got["uncertain"] and got["pair"] == []
     assert app.answer("s04", {"line": 0, "names": ["Dana", "Robin"]})["note"] == ""
+
+
+def test_a_line_with_no_length_can_be_heard(app):
+    wav = app.clip("s04", 5.0, 5.0, False)
+    assert sf.info(io.BytesIO(wav)).duration >= 0.8
+
+
+def test_talk_does_not_credit_a_shared_line_to_one_person(tmp_path):
+    data = tmp_path / "data"
+    make_session(data, "s05", [seg(0, 1.0, flags=["several"]), seg(1, 4.0, "Sam")])
+    app = App(data, tmp_path / "t.toml", CFG, VoiceLibrary(data / "voices"))
+    assert [(t["who"], t["seconds"]) for t in app.summary("s05")["talk"]] == [
+        ("Sam", 2), ("Several at once", 2)]
+
+
+def test_the_dm_page_shows_the_report_and_starts_the_brief(app, monkeypatch):
+    got = app.table()
+    assert got["brief"] is None and got["any"] and got["spotlight"]["sessions"][0]["number"] == 4
+    started = []
+    monkeypatch.setattr(app.jobs, "start", lambda sid, args: started.append((sid, args)))
+    assert app.write_brief()["brief"] == {"busy": False, "error": "", "share": 0}
+    assert started == [("~brief", ["brief"])]
+
+
+def test_backups_are_made_while_the_page_is_open(app):
+    from tablescribe.backup import default_folder
+    from tablescribe.ui import keep_backups
+    stop = threading.Event()
+    stop.set()
+    keep_backups(app.data, app.data / "none.toml", stop)
+    assert len(list(default_folder(app.data).glob("*.zip"))) == 1

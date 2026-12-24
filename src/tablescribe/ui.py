@@ -22,6 +22,9 @@ import soundfile as sf
 
 from tablescribe.archive import Session
 from tablescribe.audio import clip_bounds, read_clip
+from tablescribe.backup import make_backup
+from tablescribe.brief import as_text, is_outdated, load_brief, recordings
+from tablescribe.brief import progress as brief_progress
 from tablescribe.characters import collect, load_notes, save_notes
 from tablescribe.cli import _SAFE_ID, session_id_for
 from tablescribe.config import TableConfig
@@ -38,12 +41,17 @@ from tablescribe.roles import _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
 from tablescribe.send import SendError, parts_of, send, session_number
 from tablescribe.several import load_chances
+from tablescribe.spotlight import report
 from tablescribe.voices import VoiceLibrary, chances
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
+MIN_CLIP_S = 0.8
 AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
 MAX_JSON = 100_000
+SEVERAL_PEOPLE = "Several at once"
+BRIEF = "~brief"  # the brief's place in the job list; not a possible session name
+BACKUP_EVERY_S = 6 * 3600
 
 
 class Problem(Exception):
@@ -193,7 +201,10 @@ class App:
                 except OSError:
                     pass  # still being read: next time
             sessions.append(item)
-        return {"sessions": sessions, "people": self.members, "characters": self.cfg.players,
+        writing = bool(job and job["sid"] == BRIEF)
+        return {"brief": {"busy": writing, "error": self.jobs.failed.get(BRIEF, ""),
+                          "share": round(brief_progress(self.data, self.cfg), 3) if writing else 0},
+                "sessions": sessions, "people": self.members, "characters": self.cfg.players,
                 "dm": self.cfg.dm, "working": bool(job),
                 "vault": bool(self.cfg.transcripts)}
 
@@ -350,10 +361,13 @@ class App:
         time: Counter = Counter()
         for s in segs:
             who = _who(s) or ["Unknown voice"]
+            if "several" in s.flags and not is_reviewed(s):
+                who = [SEVERAL_PEOPLE]  # nobody knows how they shared it
             for p in who:
                 time[p] += max(0.0, s.end - s.start) / len(who)
         total = sum(time.values()) or 1.0
-        order = sorted(time, key=lambda p: (p == "Unknown voice", p == "Guest", -time[p]))
+        order = sorted(time, key=lambda p: (p == "Unknown voice", p == SEVERAL_PEOPLE,
+                                            p == "Guest", -time[p]))
         return [{"who": p, "share": round(100 * time[p] / total, 1), "seconds": round(time[p])}
                 for p in order]
 
@@ -483,6 +497,26 @@ class App:
         return {"changed": changed, "alone": alone,
                 "together": sum(is_reviewed(s) for s in o.book.segments) - alone}
 
+    # ---- for the DM, across sessions ----
+
+    def table(self) -> dict:
+        """The spotlight report, and the last brief with where each point comes from."""
+        saved = load_brief(self.data)
+        if saved:
+            saved = {**saved, "text": as_text(saved),
+                     "outdated": is_outdated(self.data, self.cfg, saved)}
+        got = report(self.data, self.cfg, self.lib)
+        for s in got["sessions"]:
+            for x in [s["monologue"], *s["players"]]:
+                if x:
+                    x["title"] = title_for(x["session"])
+        return {"brief": saved, "spotlight": got, "any": bool(recordings(self.data, self.cfg))}
+
+    def write_brief(self) -> dict:
+        if not recordings(self.data, self.cfg):
+            raise Problem("There is no finished session yet.")
+        return self._start(BRIEF, ["brief"])
+
     # ---- character voices ----
 
     def characters(self) -> dict:
@@ -525,8 +559,9 @@ class App:
         sess = self.session(sid)
         if not sess.done("audio"):
             raise Problem("The audio for this session is missing.", 404)
-        if not (0 <= start < end < float("inf")):
+        if not (0 <= start <= end < float("inf")):
             raise Problem("That is not a stretch of the recording.")
+        end = max(end, start + MIN_CLIP_S)  # some words are saved with no length at all
         info = sf.info(sess.audio)
         a, b = clip_bounds(start, min(end, start + MAX_CLIP_S), CONTEXT_S if around else LINE_PAD_S,
                            info.frames / info.samplerate)
@@ -754,9 +789,9 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 with app.lock:
                     out = app.state()
                 return self._json(out)
-            if parts == ["api", "characters"]:
+            if parts in (["api", "characters"], ["api", "table"]):
                 with app.lock:
-                    out = app.characters()
+                    out = app.characters() if parts[1] == "characters" else app.table()
                 return self._json(out)
             if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
                 sid, what = parts[2:]
@@ -803,6 +838,9 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             if parts == ["api", "characters"]:
                 with app.lock:
                     return self._json(app.note_character(body))
+            if parts == ["api", "brief"]:
+                with app.lock:
+                    return self._json(app.write_brief())
             if parts == ["api", "stop"]:
                 with app.lock:
                     return self._json(app.stop())
@@ -818,12 +856,26 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
     return Server(("127.0.0.1", port), Handler)
 
 
+def keep_backups(data: Path, table: Path, stop: threading.Event) -> None:
+    """A backup now and every few hours while the page is open, if anything changed."""
+    while True:
+        try:
+            make_backup(data, table)
+        except OSError:
+            pass  # a full disk must not stop the page
+        if stop.wait(BACKUP_EVERY_S):
+            return
+
+
 def serve(data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary, port: int,
           browser: bool, say) -> None:
     app = App(Path(data).resolve(), Path(table).resolve(), cfg, lib)
     server = make_server(app, port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     say(f"tablescribe is open at {url}\nLeave this window open. Press Ctrl+C to close it.")
+    stop = threading.Event()
+    threading.Thread(target=keep_backups, args=(app.data, app.jobs.table, stop),
+                     daemon=True).start()
     if browser:
         webbrowser.open(url)
     try:
@@ -831,6 +883,7 @@ def serve(data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary, port: in
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
     if app.jobs.current():
         say("A recording is still being processed in the background. "

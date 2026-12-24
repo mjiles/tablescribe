@@ -49,7 +49,7 @@ def env(tmp_path, monkeypatch):
                 raise RuntimeError("model fell over")
             return super().diarize_span(wav, start, end)
 
-    def build(cfg):
+    def build(cfg, names=None):
         t = FakeTranscriber([(2.0 * i, 2.0 * i + 1.8, f"w{i}") for i in range(N)])
         d = FailingDiarizer([Turn(2.0 * i, 2.0 * i + 1.8, f"C{i}") for i in range(N)])
         e = FakeEmbedder(lambda s, _e: _unit(state["owners"][int(s // 2)]))
@@ -247,7 +247,7 @@ def test_missing_token_message_never_echoes_value(monkeypatch):
 
 
 def test_missing_token_exits_cleanly(env, monkeypatch):
-    def boom(cfg):
+    def boom(cfg, names=None):
         raise cli.MissingToken("Set the HF_TOKEN environment variable.")
     monkeypatch.setattr(cli, "build_deps", boom)
     res = runner.invoke(app, _args(env, "run", str(_src(env)), "--session", "s04"))
@@ -272,7 +272,7 @@ def test_glossary_import_merges_sorted_unique(env):
 def test_unexpected_error_does_not_leak_token(env, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf_SENTINEL_never_print_me")
 
-    def build(cfg):
+    def build(cfg, names=None):
         tok = cli.hf_token()  # a local holding the secret, as real code does
         raise RuntimeError("boom " + str(len(tok)))
     monkeypatch.setattr(cli, "build_deps", build)
@@ -296,7 +296,7 @@ def test_force_rerun_with_new_words_keeps_answers_on_their_own_lines(env, monkey
     import json
     words = {"run": 0}
 
-    def build(cfg):
+    def build(cfg, names=None):
         words["run"] += 1
         if words["run"] <= 2:  # first `run` and the `review`
             local = [(2.0 * i, 2.0 * i + 1.8, f"w{i}") for i in range(N)]
@@ -430,3 +430,19 @@ def test_name_skips_lines_in_the_gold_file(env):
     res = runner.invoke(app, _args(env, "name", "s04"))
     assert res.exit_code == 0, res.output
     assert "Named 0" in res.output and "answer key" in res.output
+
+
+def test_table_commands_report_plainly(env):
+    r = _invoke_all(env)
+    assert "Backup: " in r["backup"] and "Nothing changed" in r["again"]
+    assert "Session 4: DM" in r["spotlight"]
+    assert "0 bad stretches" in r["rewords"]
+
+
+def _invoke_all(env):
+    m4a = _src(env)
+    run = lambda *a: CliRunner().invoke(cli.app, _args(env, *a)).output  # noqa: E731
+    run("run", str(m4a), "--session", "s04")
+    usb = str(env["tmp"] / "usb")
+    return {"backup": run("backup", "--to", usb), "again": run("backup", "--to", usb),
+            "spotlight": run("spotlight"), "rewords": run("rewords", "s04")}

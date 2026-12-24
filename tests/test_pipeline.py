@@ -5,8 +5,8 @@ import soundfile as sf
 from tablescribe import pipeline
 from tablescribe.archive import Session
 from tablescribe.config import TableConfig
-from tablescribe.models import Turn
-from tablescribe.pipeline import Settings, run_session
+from tablescribe.models import Segment, Turn, load_segments, save_json
+from tablescribe.pipeline import Settings, finish_session, run_session
 from tablescribe.voices import VoiceLibrary
 from tests.fakes import FakeDiarizer, FakeEmbedder, FakeTranscriber, FlakyDiarizer
 
@@ -236,3 +236,33 @@ def test_finish_does_not_send_unknown_voice_lines_to_claude(tmp_path):
     out = load_segments(s.labeled_json)
     assert out[0].role is None and "unclear-role" in out[0].flags
     assert out[1].role == "narration"
+
+
+def test_answer_given_while_finish_runs_is_kept(tmp_path):
+    import json as j
+
+    from tablescribe.review import Reviewer
+
+    s = Session(tmp_path / "s04")
+    lines = [Segment(i, i * 3.0, i * 3.0 + 2, f"words {i}", "A", person=None if i == 1 else "Dana",
+                     source_text=f"words {i}") for i in range(3)]
+    save_json(s.matched, lines)
+    save_json(s.labeled_json, lines)
+    cfg = TableConfig(dm="Dana", players={"Sam": "Brindle"})
+
+    def runner(prompt):  # the user answers on the page while Claude is thinking
+        if "You label lines" not in prompt:
+            return "[]"
+        segs = load_segments(s.labeled_json)
+        book = Reviewer(s, segs, VoiceLibrary(tmp_path / "voices"), lambda seg, p: None)
+        book.record(segs[1], ["Sam"], "I open the door")
+        book.set_role(segs[2], "ooc")
+        return j.dumps([{"id": i, "role": "narration", "text": f"words {i}"} for i in (0, 2)])
+
+    finish_session(s, cfg, VoiceLibrary(tmp_path / "voices"), runner)
+    out = load_segments(s.labeled_json)
+    assert (out[1].person, out[1].confirmed, out[1].text) == ("Sam", True, "I open the door")
+    assert out[2].role == "ooc"
+    assert out[0].role == "narration"
+    assert "I open the door" in s.labeled_md.read_text(encoding="utf-8")
+    assert j.loads(s.review.read_text(encoding="utf-8"))[0]["segment_id"] == 1

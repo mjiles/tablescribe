@@ -105,14 +105,16 @@ def _line_words(segments: list[Segment], words: list[Word]) -> dict[int, list[Wo
     return out
 
 
-def _windows(sess: Session, lines: list[Segment], e: Embedder) -> dict[int, np.ndarray]:
+def _windows(sess: Session, lines: list[Segment], e: Embedder,
+             parts: Path | None = None) -> dict[int, np.ndarray]:
     """Voiceprints of every window of every line, saved in parts so a rerun continues."""
+    parts = parts or sess.split_parts
     jobs = [(s.id, c) for s in lines for c in centers(s.start, s.end)]
     out: dict[int, list] = {s.id: [] for s in lines}
     for k in range(0, len(jobs), BATCH):
         group = jobs[k:k + BATCH]
         ids = [int(round(c * 1000)) * 100000 + sid for sid, c in group]
-        path = sess.split_parts / f"{k // BATCH:04d}.npz"
+        path = parts / f"{k // BATCH:04d}.npz"
         part = _load_part(path, ids)
         if part is None:
             half = WINDOW_S / 2
@@ -161,7 +163,26 @@ def split_session(sess: Session, lib: VoiceLibrary, e: Embedder, min_clips: int 
     by_line = _line_words(segments, words)
     lines = [s for s in segments if s.end - s.start >= WINDOW_S and len(by_line.get(s.id, [])) > 1
              and not any(min(s.end, b) > max(s.start, a) for a, b in keep)]
-    windows = _windows(sess, lines, e)
+    out, prints, cut = cut_lines(sess, segments, embs, by_line, _windows(sess, lines, e), turns,
+                                 lib, people, e)
+
+    sess.short.unlink(missing_ok=True)  # by line number, which changes
+    shutil.copy2(sess.segments, sess.whole_segments)
+    shutil.copy2(sess.embeddings, sess.whole_embeddings)
+    tmp = sess.embeddings.with_name("embeddings.tmp.npz")
+    np.savez(tmp, **{str(k): v for k, v in prints.items()})
+    tmp.replace(sess.embeddings)
+    save_json(sess.segments, out)
+    sess.split_marker.write_text(json.dumps({"cut": cut, "before": len(segments),
+                                             "after": len(out)}), encoding="utf-8")
+    return cut
+
+
+def cut_lines(sess: Session, segments: list[Segment], embs: dict[int, np.ndarray],
+              by_line: dict[int, list[Word]], windows: dict[int, np.ndarray], turns: list,
+              lib: VoiceLibrary, people: list[str],
+              e: Embedder) -> tuple[list[Segment], dict[int, np.ndarray], int]:
+    """(the lines, renumbered from 0; their voiceprints; how many were cut)."""
     named = _unit(np.stack([lib._load(p).mean(axis=0) for p in people]))
 
     out: list[Segment] = []
@@ -196,17 +217,7 @@ def split_session(sess: Session, lib: VoiceLibrary, e: Embedder, min_clips: int 
     if fresh:
         for s, row in zip(fresh, e.embed(sess.audio, [(s.start, s.end) for s in fresh])):
             prints[s.id] = np.asarray(row)
-
-    sess.short.unlink(missing_ok=True)  # by line number, which changes
-    shutil.copy2(sess.segments, sess.whole_segments)
-    shutil.copy2(sess.embeddings, sess.whole_embeddings)
-    tmp = sess.embeddings.with_name("embeddings.tmp.npz")
-    np.savez(tmp, **{str(k): v for k, v in prints.items()})
-    tmp.replace(sess.embeddings)
-    save_json(sess.segments, out)
-    sess.split_marker.write_text(json.dumps({"cut": cut, "before": len(segments),
-                                             "after": len(out)}), encoding="utf-8")
-    return cut
+    return out, prints, cut
 
 
 def _near(turns: list, w: Word) -> list:

@@ -1,5 +1,5 @@
-"""The `tablescribe` command line: run, name, review, finish, summary, send, ui, batch, glossary,
-gold, eval."""
+"""The `tablescribe` command line: run, name, review, finish, summary, brief, spotlight, send,
+ui, batch, rewords, backup, glossary, gold, eval."""
 from __future__ import annotations
 
 import os
@@ -16,7 +16,7 @@ from tablescribe.audio import play
 from tablescribe.config import TableConfig, load_table_config, save_glossary
 from tablescribe.evaluate import answer_key_ids, load_gold, score
 from tablescribe.gold import label_gold
-from tablescribe.glossary import import_vault_names
+from tablescribe.glossary import import_vault_names, key_names
 from tablescribe.models import load_segments, save_json
 from tablescribe.naming import name_voices
 from tablescribe.pipeline import (Settings, default_models, finish_session,
@@ -86,13 +86,13 @@ class _Lazy:
         return getattr(self._obj, name)
 
 
-def default_deps(cfg: TableConfig):
+def default_deps(cfg: TableConfig, names: list[str] | None = None):
     """(transcriber, diarizer, embedder, runner, player, embed, io); nothing heavy loads yet."""
     models: dict[str, tuple] = {}
 
     def get(i: int):
         if "m" not in models:
-            models["m"] = default_models(cfg, hf_token())
+            models["m"] = default_models(cfg, hf_token(), names)
         return models["m"][i]
 
     transcriber = _Lazy(lambda: get(0))
@@ -106,9 +106,9 @@ def default_deps(cfg: TableConfig):
     return transcriber, diarizer, embedder, runner, play, embed, ConsoleIO()
 
 
-def build_deps(cfg: TableConfig):
-    """Hook: tests replace this with fakes."""
-    return default_deps(cfg)
+def build_deps(cfg: TableConfig, names: list[str] | None = None):
+    """Hook: tests replace this with fakes. `names`: for the transcriber to listen for."""
+    return default_deps(cfg, names)
 
 
 @dataclass
@@ -210,7 +210,7 @@ def _next_steps(sid: str, ready: bool, res, can_roles: bool) -> None:
 
 
 def _process(m4a: Path, sid: str, ctx: Ctx, force: bool) -> None:
-    t, d, e, runner, *_ = build_deps(ctx.cfg)
+    t, d, e, runner, *_ = build_deps(ctx.cfg, key_names(ctx.data, ctx.cfg, sid))
     sess = ctx.session(sid)
     if force:
         _reset(sess)
@@ -352,6 +352,79 @@ def summary(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
         raise CliError(str(e)) from None
     typer.echo(out["recap"])
     typer.echo(f"{len(out['events'])} events, {len(out['check'])} lines worth checking.")
+
+
+@app.command()
+@_guard
+def rewords(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Write down again the stretches that lost their punctuation or capitals. Lines you
+    checked, and every line outside those stretches, stay as they are."""
+    from tablescribe.backup import make_backup
+    from tablescribe.pipeline import embed_short, match_session
+    from tablescribe.rewords import redo_words
+
+    ctx = _ctx(data, table)
+    sess = _existing(ctx, session)
+    if saved := make_backup(ctx.data, table):
+        typer.echo(f"Backup: {saved}")
+    t, _, e, *_ = build_deps(ctx.cfg, key_names(ctx.data, ctx.cfg, session))
+    got = redo_words(sess, ctx.lib, t, e, Settings().min_clips, Settings().chunk_s)
+    typer.echo(f"[{session}] {got.stretches} bad stretches, {got.refused} left as they were: "
+               f"{got.old_lines} lines became {got.new_lines}. "
+               f"Checked lines kept inside them: {got.kept_checked}.")
+    if got.new_lines:
+        embed_short(sess, e)
+        match_session(sess, ctx.cfg, ctx.lib, Settings())
+        typer.echo(f"Next: tablescribe finish {session}")
+
+
+@app.command()
+@_guard
+def backup(to: Path = typer.Option(None, "--to", help="Folder, for example on a USB drive."),
+           data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Zip up the names, answers and transcripts (not the recordings)."""
+    from tablescribe.backup import default_folder, make_backup
+
+    ctx = _ctx(data, table)
+    try:
+        out = make_backup(ctx.data, table, to)
+    except OSError as e:
+        raise CliError(f"The backup could not be made: {e}") from None
+    typer.echo(f"Backup: {out} ({out.stat().st_size / 1e6:.0f} MB)" if out else
+               f"Nothing changed since the last backup in {to or default_folder(ctx.data)}")
+
+
+@app.command()
+@_guard
+def spotlight(data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Who had the spotlight in each session, and who has been quiet lately."""
+    from tablescribe.spotlight import report
+
+    ctx = _ctx(data, table)
+    got = report(ctx.data, ctx.cfg, ctx.lib)
+    for s in got["sessions"]:
+        who = ", ".join(f"{p['character']} {p['share']}% (longest gap {p['gap']} min)"
+                        for p in s["players"])
+        typer.echo(f"Session {s['number']}: DM {s['dm']}% of the talking. {who}")
+    for q in got["quiet"]:
+        typer.echo(f"Quiet lately: {q['character']}, {q['part']}% of an even share over "
+                   f"{q['sessions']} sessions.")
+
+
+@app.command()
+@_guard
+def brief(data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """What to have in mind before the next session (sends text only to Claude)."""
+    from tablescribe.brief import as_text, write_brief
+
+    ctx = _ctx(data, table)
+    _, _, _, runner, *_ = build_deps(ctx.cfg)
+    if runner is None:
+        raise CliError("Claude Code is not available, so there is no brief.")
+    try:
+        typer.echo(as_text(write_brief(ctx.data, ctx.cfg, runner)))
+    except RuntimeError as e:
+        raise CliError(str(e)) from None
 
 
 @app.command("send")

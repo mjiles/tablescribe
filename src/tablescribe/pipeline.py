@@ -3,7 +3,7 @@ voiceprints -> match. Each stage saves its output; a finished stage is skipped."
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -47,7 +47,7 @@ class RunResult:
     ready_for_roles: bool
 
 
-def default_models(cfg: TableConfig, token: str) -> tuple[Transcriber, Diarizer, Embedder]:
+def default_models(cfg: TableConfig, token: str, names: list[str] | None = None) -> tuple[Transcriber, Diarizer, Embedder]:
     """Real models, glossary wired into the transcriber. Nothing loads until first use."""
     prompt = glossary_prompt(cfg.glossary, first=list(cfg.players.values()))
     return (FasterWhisperTranscriber(initial_prompt=prompt),
@@ -243,6 +243,42 @@ def _resume(segments: list[Segment], session: Session) -> None:
     _rekey_review(segments, session)
 
 
+class _Answers:
+    """Keeps what the user changes while a finish is running, which can take minutes.
+
+    Before each save the transcript is read again; a line that differs from the last
+    version seen here was changed by the user, and their version of it wins."""
+
+    def __init__(self, session: Session):
+        self.path = session.labeled_json
+        self.seen: dict[int, Segment] = {}
+        self.stamp = 0
+        self._look()
+
+    def _look(self) -> list[Segment]:
+        """The lines that changed since the last look."""
+        if not self.path.exists() or self.path.stat().st_mtime_ns == self.stamp:
+            return []
+        self.stamp = self.path.stat().st_mtime_ns
+        now = load_segments(self.path)
+        changed = [s for s in now if self.seen.get(s.id) != s] if self.seen else []
+        self.seen = {s.id: s for s in now}
+        return changed
+
+    def save(self, segments: list[Segment]) -> list[int]:
+        """Write the transcript, keeping the user's changes. Returns the ids of those lines."""
+        theirs = _same_lines(segments, self._look())
+        for s in segments:
+            if s.id in theirs:
+                old = theirs[s.id]
+                s.person, s.person_score, s.text = old.person, old.person_score, old.text
+                s.role, s.flags, s.confirmed = old.role, list(old.flags), old.confirmed
+        save_json(self.path, segments)
+        self.seen = {s.id: s for s in load_segments(self.path)}
+        self.stamp = self.path.stat().st_mtime_ns
+        return list(theirs)
+
+
 def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
                    runner: ClaudeRunner | None) -> Path:
     """Roles (checkpointed per batch) then labeled.json and labeled.md.
@@ -252,6 +288,7 @@ def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
     role when it has none.
     """
     segments = load_segments(session.matched)
+    answers = _Answers(session)
     if runner is not None:
         apply_several(segments, find_several(session, segments, cfg, runner))
         save_json(session.matched, segments)
@@ -274,16 +311,24 @@ def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
 
     def checkpoint(done: list[Segment]) -> None:
         for s in done:
-            if s.id in locked:
+            if locked.get(s.id):
                 s.person, s.text = locked[s.id]
+        done = [s for s in done if s.id not in locked or locked[s.id]]
         result.update({s.id: s for s in done})
-        save_json(session.labeled_json, [result[s.id] for s in segments])
+        save()
+
+    def save() -> list[Segment]:
+        final = [result[s.id] for s in segments]
+        for i in answers.save(final):  # changed on the page meanwhile
+            result[i] = replace(result[i], flags=list(result[i].flags))
+            locked[i] = None
+        return final
 
     if pending:
         checkpoint(assign_roles(pending, cfg, runner, batch_size=ROLE_BATCH,
                                 on_batch=checkpoint, context_source=segments))
-    final = [result[s.id] for s in segments]
-    save_json(session.labeled_json, final)
+    final = save()
+    _rekey_review(final, session)
     tmp = session.labeled_md.with_suffix(".md.tmp")
     tmp.write_text(to_markdown(final), encoding="utf-8")
     tmp.replace(session.labeled_md)

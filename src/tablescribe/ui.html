@@ -33,6 +33,7 @@ button.plain:hover { text-decoration: underline; }
 
 .app { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: 100vh; }
 nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 16px 10px; gap: 12px; }
+nav > button[aria-current] { border-color: var(--accent); font-weight: 600; }
 nav h1 { font-size: 16px; font-weight: 650; margin: 0 8px; }
 #sessions { list-style: none; margin: 0; padding: 2px; overflow-y: auto; flex: 1; min-height: 0; }
 #sessions button { width: 100%; text-align: left; border-color: transparent; background: none; padding: 7px 10px; }
@@ -98,6 +99,17 @@ header h2 { margin: 0; font-size: 21px; font-weight: 650; }
 .talk { display: grid; grid-template-columns: max-content minmax(60px, 380px) max-content; gap: 5px 12px; align-items: center; margin: 8px 0; }
 .talk i { display: block; height: 10px; border-radius: 5px; min-width: 2px; }
 .talk span:last-child, .talk .n { font-variant-numeric: tabular-nums; }
+.point { margin: 0 0 12px; max-width: 72ch; }
+.point p { margin: 0; font: 16.5px/1.5 "Sitka Text", Georgia, serif; }
+.point p b { font: 620 15px "Segoe UI", sans-serif; }
+.point button.plain { padding: 1px 0; margin-right: 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+.spot { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.spot th, .spot td { padding: 7px 14px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.spot th { font-weight: 620; }
+.spot td small { display: block; color: var(--soft); }
+.spot .low { color: var(--doubt); font-weight: 650; }
+.spot button.plain { padding: 0; }
 .score { display: flex; flex-wrap: wrap; gap: 8px 34px; margin: 0; }
 .score div { display: grid; }
 .score dt { order: 2; color: var(--soft); font-size: 13.5px; }
@@ -143,6 +155,7 @@ dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 
   <nav aria-label="Sessions">
     <h1>tablescribe</h1>
     <button class="main" id="add">Add a recording</button>
+    <button id="table">For the DM</button>
     <button id="voices">Character voices</button>
     <ul id="sessions"></ul>
   </nav>
@@ -168,7 +181,7 @@ const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
-const VOICES = "~voices";
+const VOICES = "~voices", TABLE = "~table";
 let tab = "lines", brief = null;
 let onlyDoubt = false, query = "", drafts = new Map(), sending = null, saving = false, waiting = [], outcome = null;
 
@@ -223,7 +236,8 @@ function about(s) {
           naming: "Needs names for voices", ready: "Ready to write up", paused: "Not finished"}[s.state];
 }
 function drawList() {
-  current === VOICES ? $("voices").setAttribute("aria-current", "page") : $("voices").removeAttribute("aria-current");
+  for (const [id, name] of [["voices", VOICES], ["table", TABLE]])
+    current === name ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
   const keep = document.activeElement?.dataset?.sid;
   $("sessions").replaceChildren(...state.sessions.map(s => {
     const b = el("button", {"data-sid": s.id, onclick: () => go(s.id)}, s.title,
@@ -254,6 +268,13 @@ async function go(sid) {
 /* Redraw only when the kind of screen changes, so polling never disturbs typing. */
 async function show() {
   if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices((await api("characters")).characters); } return; }
+  if (current === TABLE) {
+    if (!["brief", "spot"].includes(tab)) tab = "brief";
+    const want = `${TABLE}:${tab}:${state.brief.busy}:${state.brief.error}`;
+    if (view !== want) { const got = await api("table"); if (current !== TABLE) return; view = want; drawTable(got); }
+    const bar = $("briefbar"); if (bar) bar.value = state.brief.share;
+    return;
+  }
   const s = session();
   const next = !s ? "none" : s.busy && s.kind !== "summary" ? "busy" : s.error && s.state !== "done" ? "error"
     : s.state === "done" ? "script" : s.state;
@@ -616,6 +637,64 @@ async function drawNaming(s, data) {
       !n.asked && el("button", {class: "plain", onclick: guard(async () => refresh(await on(sid, "finish", {anyway: true})))}, "Write the transcript anyway"))));
   if (n.clip) play(n.clip);
 }
+
+/* ---- for the DM ---- */
+async function goTo(sid, start) {
+  await go(sid);
+  const l = script?.lines.reduce((a, b) => Math.abs(b.start - start) < Math.abs(a.start - start) ? b : a);
+  if (!l) return;
+  open(l.id); node(l.id).scrollIntoView({block: "center"});
+}
+function drawTable(t) {
+  const tabs = el("div", {class: "tabs"}, ...[["brief", "Next session"], ["spot", "Spotlight"]].map(([id, name]) =>
+    el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
+  main.replaceChildren(el("header", {}, el("h2", {}, "For the DM"), tabs),
+    el("div", {class: "page"}, ...(tab === "brief" ? drawBrief(t) : drawSpotlight(t.spotlight)).filter(Boolean)));
+}
+function drawBrief({brief: b, any}) {
+  const job = state.brief, n = b ? b.last + 1 : 0;
+  if (!any) return [el("p", {}, "Finish a session first. The brief is written from your transcripts.")];
+  const write = job.busy
+    ? [el("p", {}, "Reading your sessions\u2026"), el("progress", {max: 1, id: "briefbar", "aria-label": "Progress"}),
+       el("p", {class: "hint"}, "The first time takes a while. After that, only new or changed sessions are read."),
+       el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))]
+    : [job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
+       b?.outdated && el("p", {}, "Your transcripts have changed since this was written."),
+       el("div", {class: "acts"}, el("button", {class: b && !b.outdated ? "" : "main", onclick: guard(async () => refresh(await api("brief", {})))}, b ? "Write it again" : "Write the brief"),
+         b && el("button", {onclick: guard(async () => { await navigator.clipboard.writeText(b.text); toast("Brief copied."); })}, "Copy as text"),
+         el("span", {class: "hint"}, "Sends the words, never the audio, to Claude."))];
+  if (!b) return [el("h3", {}, "A brief before you play"),
+    el("p", {class: "recap"}, "Promises still open, questions nobody has answered, each character's last big moment, and what your NPCs have already told the party."), ...write];
+  const point = d => el("div", {class: "point"},
+    el("p", {}, d.who && el("b", {}, d.who + ": "), d.text),
+    ...d.from.map(f => el("button", {class: "plain", title: "Hear where this comes from", onclick: guard(() => goTo(f.session, f.start))}, `Session ${f.number}, ${clock(f.start)}`)));
+  const part = (name, items) => items.length ? [el("h3", {}, name), ...items.map(point)] : [];
+  return [el("h3", {}, `Before session ${n}`), b.ending && el("p", {class: "recap"}, b.ending),
+    el("p", {class: "hint"}, `Written ${b.made} from the transcripts, which have mistakes. Check a line before you rely on it.`), ...write,
+    ...part("Open promises", b.promises), ...part("Open questions", b.questions),
+    ...part("Characters", b.characters), ...part("What NPCs have told them", b.npcs)];
+}
+function drawSpotlight({sessions, quiet}) {
+  if (!sessions.length) return [el("p", {}, "The report appears once a session has a transcript.")];
+  const who = Object.keys(state.characters).filter(p => sessions.some(s => s.players.some(x => x.who === p)));
+  const cell = (s, p) => {
+    const x = s.players.find(x => x.who === p);
+    if (!x) return el("td", {class: "hint"}, "\u2013");
+    return el("td", {}, el("span", {class: x.share * s.players.length < 70 ? "low" : ""}, x.share + "%"),
+      el("small", {}, x.gap ? el("button", {class: "plain", title: `Go to where it starts, in ${x.title}`, onclick: guard(() => goTo(x.session, x.start))}, `${x.gap} min quiet`) : ""));
+  };
+  return [el("h3", {}, "Who could use a moment"),
+    ...(quiet.length ? quiet.map(q => el("p", {class: "recap"}, `${q.character} had ${q.part}% of an even share of the in-character talk over ${q.sessions} recent sessions, and once went ${q.gap} minutes without a line.`
+        + (q.unsure ? ` I know ${q.who} from only ${q.clips} clips, so I may be missing some lines.` : "")))
+      : [el("p", {class: "recap"}, "Nobody stands out as quiet in the last few sessions.")]),
+    el("h3", {}, "Session by session"),
+    el("div", {class: "scroll"}, el("table", {class: "spot"},
+      el("thead", {}, el("tr", {}, el("th", {}, "Session"), el("th", {}, "DM"), ...who.map(p => el("th", {}, state.characters[p])), el("th", {}, "Your longest stretch"))),
+      el("tbody", {}, ...sessions.map(s => el("tr", {}, el("th", {}, String(s.number)), el("td", {}, s.dm + "%"), ...who.map(p => cell(s, p)),
+        el("td", {}, s.monologue && el("button", {class: "plain", title: "Go to this moment", onclick: guard(() => goTo(s.monologue.session, s.monologue.start))}, clock(s.monologue.seconds)))))))),
+    el("p", {class: "hint"}, "Each player's number is their share of the players' in-character talk. Minutes quiet is the longest stretch of play without a line that could be theirs; breaks and table talk do not count. DM is your share of everyone's in-game talk. The names are my best guesses, so trust the pattern more than one number.")];
+}
+$("table").onclick = () => go(TABLE);
 
 /* ---- character voices ---- */
 function drawVoices(all, openName = null) {
