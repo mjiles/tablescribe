@@ -38,10 +38,11 @@ def test_everything_is_updated_and_one_failure_stops_nothing(sess, tmp_path, mon
     monkeypatch.setattr(W, "write_person", lambda d, c, r, who: did.append(who))
     monkeypatch.setattr(W, "write_brief", lambda *a: (_ for _ in ()).throw(RuntimeError("no luck")))
     monkeypatch.setattr(W, "write_recap", lambda *a: did.append("recap"))
-    steps = W.bring_up_to_date(tmp_path, CFG, "s04", None)
-    assert did == ["summary", "Robin", "recap"]  # Sam was not there
-    assert [s["state"] for s in steps] == ["done", "done", "failed", "done"]
-    assert steps[2]["why"] == "no luck" and W.load_steps(tmp_path)["steps"] == steps
+    monkeypatch.setattr(W, "finish_session", lambda *a: did.append("roles"))
+    steps = W.bring_up_to_date(tmp_path, CFG, "s04", None, None)
+    assert did == ["roles", "summary", "Robin", "recap"]  # Sam was not there
+    assert [s["state"] for s in steps] == ["done", "done", "done", "failed", "done"]
+    assert steps[3]["why"] == "no luck" and W.load_steps(tmp_path)["steps"] == steps
 
 
 def test_a_summary_newer_than_the_transcript_is_kept(sess):
@@ -62,3 +63,28 @@ def test_a_review_never_touches_the_saved_answers(sess):
     W.start_review(sess, [])
     W.finish_review(sess)
     assert sess.review.read_text(encoding="utf-8") == "[1]" and W.load_review(sess)["finished"]
+
+
+def quiet(monkeypatch, seen):
+    monkeypatch.setattr(W, "summarize", lambda sess, segs, *a: seen.append([s.role for s in segs]))
+    for name in ("write_person", "write_brief", "write_recap"):
+        monkeypatch.setattr(W, name, lambda *a: None)
+
+
+def test_the_summary_sees_the_roles_that_were_just_filled_in(sess, tmp_path, monkeypatch):
+    def fill(s, *a):
+        save_json(s.labeled_json, [Segment(i, i * 5.0, i * 5.0 + 4, "Hi.", "A", person="Robin", role="ooc") for i in range(20)])
+    seen = []
+    quiet(monkeypatch, seen)
+    monkeypatch.setattr(W, "finish_session", fill)
+    W.bring_up_to_date(tmp_path, CFG, "s04", None, None)
+    assert seen == [["ooc"] * 20]
+    monkeypatch.setattr(W, "finish_session", lambda *a: pytest.fail("nothing was missing"))
+    assert W.bring_up_to_date(tmp_path, CFG, "s04", None, None)[0]["state"] == "current"
+
+
+def test_only_a_game_has_roles_to_fill_in(sess, tmp_path, monkeypatch):
+    quiet(monkeypatch, [])
+    monkeypatch.setattr(W, "finish_session", lambda *a: pytest.fail("no roles outside a game"))
+    steps = W.bring_up_to_date(tmp_path, TableConfig(kind="meeting", host="Dana", players={"Robin": ""}), "s04", None, None)
+    assert steps[0]["name"] == "Summary"

@@ -10,10 +10,12 @@ from tablescribe.brief import _load, _save, is_outdated, load_brief, write_brief
 from tablescribe.config import TableConfig
 from tablescribe.models import Segment, load_segments
 from tablescribe.people import write_person
+from tablescribe.pipeline import finish_session
 from tablescribe.recap import write_recap
 from tablescribe.roles import ClaudeRunner
 from tablescribe.spotlight import HERE_LINES
 from tablescribe.summary import line_at, load_summary, summarize
+from tablescribe.voices import VoiceLibrary
 
 QUESTIONS = 10
 STORY = 6   # at most this many about the story when others would teach the voices more
@@ -56,6 +58,11 @@ def summary_is_old(sess: Session) -> bool:
     return not path.exists() or path.stat().st_mtime < sess.labeled_json.stat().st_mtime
 
 
+def roles_missing(segments: list[Segment]) -> int:
+    """Lines with a speaker but no role yet; "unclear-role" means it was tried."""
+    return sum(s.role is None and s.person is not None and "unclear-role" not in s.flags for s in segments)
+
+
 def questions(segments: list[Segment], review: dict) -> list[tuple[dict, Segment]]:
     return [(e, s) for e in review["items"] if (s := line_at(segments, e))]
 
@@ -68,18 +75,25 @@ def load_steps(data: Path) -> dict | None:
     return _load(_steps_path(data))
 
 
-def bring_up_to_date(data: Path, cfg: TableConfig, sid: str, runner: ClaudeRunner) -> list[dict]:
-    """Summary, a page for everyone who was there, the brief, and a draft recap. One that
-    fails does not stop the others."""
+def bring_up_to_date(data: Path, cfg: TableConfig, sid: str, runner: ClaudeRunner,
+                     lib: VoiceLibrary) -> list[dict]:
+    """Roles that are missing (a new speaker has none), then the summary, a page for everyone
+    who was there, the brief, and a draft recap. One that fails does not stop the others."""
     data = Path(data)
     sess = Session(data / "sessions" / sid)
     segments = load_segments(sess.labeled_json)
     here = [p for p in cfg.players if sum(s.person == p for s in segments) >= HERE_LINES]
 
+    def fill_roles() -> bool:
+        if not roles_missing(segments):
+            return False
+        finish_session(sess, cfg, lib, runner)
+        return True
+
     def summary() -> bool:
         if not summary_is_old(sess):
             return False
-        summarize(sess, segments, cfg, runner)
+        summarize(sess, load_segments(sess.labeled_json), cfg, runner)  # with the new roles
         return True
 
     def brief() -> bool:
@@ -96,7 +110,8 @@ def bring_up_to_date(data: Path, cfg: TableConfig, sid: str, runner: ClaudeRunne
     def recap() -> bool:
         write_recap(data, cfg, runner)
         return True
-    todo = [("Summary", summary), *((cfg.players[p] or p, lambda p=p: person(p)) for p in here),
+    todo = [*([("Missing roles", fill_roles)] if cfg.game else []), ("Summary", summary),
+            *((cfg.players[p] or p, lambda p=p: person(p)) for p in here),
             (cfg.words.overview if not cfg.game else "Brief for the DM", brief),
             ("Previously on" if cfg.game else "Recap", recap)]
     steps = [{"name": n, "state": "waiting"} for n, _ in todo]

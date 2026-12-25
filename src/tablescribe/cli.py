@@ -517,12 +517,12 @@ def continuity(data: Path = DataOpt, table: Path = TableOpt) -> None:
 @app.command()
 @_guard
 def wrapup(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
-    """After a review: bring the summary, player pages, brief and recap up to date."""
+    """After a review: fill in missing roles, then bring the summary, player pages, brief and recap up to date."""
     from tablescribe.wrapup import bring_up_to_date
 
     ctx = _ctx(data, table)
     _existing(ctx, session, "labeled")
-    steps = _written(ctx, lambda r: bring_up_to_date(ctx.data, ctx.cfg, session, r))
+    steps = _written(ctx, lambda r: bring_up_to_date(ctx.data, ctx.cfg, session, r, ctx.lib))
     for s in steps:
         typer.echo(f"{s['name']}: {s['state']}{' - ' + s['why'] if s.get('why') else ''}")
     if all(s["state"] == "failed" for s in steps):

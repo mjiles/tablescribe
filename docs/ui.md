@@ -29,7 +29,7 @@ Not in the page: glossary import and batch runs. Those stay commands.
 
 ## After a session
 
-- **Review** asks up to ten questions: who said the lines the story turns on, then the voices known least. The questions are fixed when it starts. Finishing uses the answers on the rest of the recording, then updates the summary, the page of everyone who was there, the brief and the recap. One part failing does not stop the others.
+- **Review** asks up to ten questions: who said the lines the story turns on, then the voices known least. The questions are fixed when it starts. Finishing uses the answers on the rest of the recording, fills in roles that are missing, then updates the summary, the page of everyone who was there, the brief and the recap. One part failing does not stop the others.
 - **Ask** answers a question from every recording. Passages are found on this computer and only those are sent. A claim that names no real line is dropped, and "I could not find that" is an answer.
 - **Previously on** drafts a recap for the players from the last session only, without what the host said outside the game. It can be copied only once the host has approved those exact words.
 - **Continuity** puts a note's words next to what was said where both cannot be true. Settled ones stay away.

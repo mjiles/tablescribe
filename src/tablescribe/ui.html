@@ -374,7 +374,7 @@ async function show() {
     const want = `script:${s.id}:${tab}${["summary", "review"].includes(tab) && s.busy ? ":busy" : ""}`;
     if (view !== want || !script) {
       const sid = s.id;
-      const got = view.startsWith(`script:${sid}:`) && script ? script : await on(sid, "transcript");
+      const got = view.startsWith(`script:${sid}:`) && !view.endsWith(":busy") && script ? script : await on(sid, "transcript");
       const about = tab === "summary" ? await on(sid, "summary") : tab === "key" ? await on(sid, "key")
         : tab === "review" ? await prepared(s, await on(sid, "review")) : null;
       if (sid !== current) return;
@@ -1065,7 +1065,7 @@ function drawReview(s) {
       r.steps.some(x => x.state !== "done" && x.state !== "current") && el("button", {class: "main", onclick: guard(wrapUp)}, "Try the rest again")),
     el("div", {id: "outcome", role: "status"}, ...drawOutcome())];
   if (!r.made) return [el("h3", {}, "Ten minutes, ten questions"),
-    el("p", {class: "recap"}, `I pick the lines where your answer helps the most: ${state.words.game ? "who said what the story turns on" : "who said what matters"}, then the voices I know least. After that, the summary, ${state.words.game ? "player pages, brief and recap" : "people pages, overview and recap"} are brought up to date in one go.`),
+    el("p", {class: "recap"}, `I pick the lines where your answer helps the most: ${state.words.game ? "who said what the story turns on" : "who said what matters"}, then the voices I know least. After that, ${state.words.game ? "missing roles are filled in and " : ""}the summary, ${state.words.game ? "player pages, brief and recap" : "people pages, overview and recap"} are brought up to date in one go.`),
     el("div", {class: "acts"}, el("button", {class: "main", onclick: guard(begin)}, "Start the review"), !r.summary && el("span", {class: "hint"}, "Writes the summary first. " + uses))];
   const done = r.items.filter(i => i.done).length;
   return [el("h3", {}, r.items.length ? "Who is talking?" : "Nothing to ask"),

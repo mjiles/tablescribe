@@ -55,7 +55,8 @@ from tablescribe.several import load_chances
 from tablescribe.spotlight import report
 from tablescribe.voices import VoiceLibrary, chances
 from tablescribe.volume import gains, measure, shape
-from tablescribe.wrapup import (finish_review, load_review, load_steps, pick, questions, start_review)
+from tablescribe.wrapup import (finish_review, load_review, load_steps, pick, questions, roles_missing,
+                                start_review)
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
@@ -194,9 +195,7 @@ class App:
             segs = load_segments(sess.labeled_json)
             out = {"state": "done", "outdated": key[0] < key[1],
                    "uncertain": sum(map(is_uncertain, segs)),
-                   # a new speaker and no role yet; "unclear-role" means it was tried
-                   "missingRoles": sum(s.role is None and s.person is not None
-                                       and "unclear-role" not in s.flags for s in segs)}
+                   "missingRoles": roles_missing(segs)}
         elif key[1]:
             r = readiness(load_segments(sess.matched), self.cfg, self.lib, Settings.of(self.cfg))
             out = {"state": "ready" if r.ready_for_roles else "naming",
