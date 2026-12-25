@@ -12,6 +12,8 @@ from tablescribe.config import TableConfig, load_table_config, save_glossary
 from tablescribe.kinds import KINDS
 
 NAMING = {"careful": (0.40, 0.08), "normal": (0.30, 0.05), "eager": (0.22, 0.03)}
+# how sure a name from the conversation must be: one voice heard, maybe several, several named
+WORDS = {"careful": (75, 90, 60), "normal": (60, 80, 40), "eager": (50, 70, 35)}
 SHARING = {"less": (0.85, 0.50), "normal": (0.70, 0.30), "more": (0.50, 0.15)}
 MAX_VOLUME = 12.0  # dB either way
 KEYS = ("kind", "host", "players", "naming", "sharing", "even", "volume", "npc_index", "glossary")

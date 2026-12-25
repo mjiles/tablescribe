@@ -24,14 +24,16 @@ from tablescribe.output import _speaker
 from tablescribe.pipeline import load_embeddings, load_short
 from tablescribe.roles import ClaudeCodeRunner, ClaudeRunner
 from tablescribe.send import groups, title_for
+from tablescribe.settle import load_absent
 from tablescribe.several import load_chances
 from tablescribe.spotlight import HERE_LINES, _one_person, report
 from tablescribe.summary import _doubt
-from tablescribe.voices import VoiceLibrary, _unit, chances
+from tablescribe.voices import FROM_WORDS, VoiceLibrary, _unit, chances
 
 BATCH, BEFORE, AFTER = 150, 40, 15
 AT_ONCE = 3
 MODEL = "sonnet"     # what the test on two answer keys used
+ENOUGH_LINES = 300   # a shorter recording says little about who was there
 SURE = 80            # how sure Claude must say it is for a line to count
 SHOWN, PER_RECORDING = 8, 2
 MIN_S, MIN_WORDS = 1.5, 5
@@ -109,8 +111,9 @@ def load_context(sess: Session, segments: list[Segment], cfg: TableConfig) -> di
     return {at[k]: d for d in got["lines"] if (k := (d["start"], d["end"])) in at}
 
 
-def read_context(sess: Session, cfg: TableConfig, runner: ClaudeRunner) -> None:
-    segments = load_segments(sess.labeled_json)
+def read_context(sess: Session, cfg: TableConfig, runner: ClaudeRunner,
+                 segments: list[Segment] | None = None) -> None:
+    segments = load_segments(sess.labeled_json) if segments is None else segments
     if load_context(sess, segments, cfg) is not None or not segments:
         return
     if isinstance(runner, ClaudeCodeRunner):
@@ -148,7 +151,40 @@ def _load(path: Path) -> dict | None:
         return None
 
 
+def note_absent(sess: Session, segments: list[Segment], cfg: TableConfig) -> list[str]:
+    """Who was not at this session: hardly a line by voice, none by what was said, and none
+    checked by ear, in any part of it. Their few lines are other people's, so the matching
+    then leaves them out. Needs every part's words to have been read."""
+    data = sess.root.parent.parent
+    parts = next((sids for _, sids in groups(data, cfg) if sess.root.name in sids), [])
+    voice, heard, total = defaultdict(int), set(), 0
+    for sid in {*parts, sess.root.name}:
+        part = Session(sess.root.parent / sid)
+        lines = segments if sid == sess.root.name else load_segments(part.labeled_json)
+        said = load_context(part, lines, cfg)
+        if said is None:
+            return load_absent(sess)
+        heard |= {d["who"] for d in said.values() if d["sure"] >= SURE}
+        total += len(lines)
+        if part.review.exists():
+            heard |= {n for e in json.loads(part.review.read_text(encoding="utf-8")) for n in e["names"]}
+        for s in lines:
+            voice[s.person] += _one_person(s)
+    out = [p for p in cfg.players if voice[p] < HERE_LINES and p not in heard] \
+        if total >= ENOUGH_LINES else []
+    path = sess.root / "absent.json"
+    if out != load_absent(sess):
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    return out
+
+
 # ---- the page ----
+
+def _by_voice(s: Segment) -> bool:
+    return _one_person(s) and not any(f.startswith(FROM_WORDS) for f in s.flags)
+
 
 def _spread(ranked: list[dict]) -> list[dict]:
     """The best first, but not all from one recording."""
@@ -210,7 +246,7 @@ class People:
         for sid in self.recordings():
             for d in self._lines(sid):
                 s = d["s"]
-                if s.person == who and _one_person(s) and 2.5 <= s.end - s.start <= 8.0 \
+                if s.person == who and _by_voice(s) and 2.5 <= s.end - s.start <= 8.0 \
                         and (best is None or d["lead"] > best[0]):
                     best = (d["lead"], {"session": sid, "start": s.start, "end": s.end})
         return best and best[1]
@@ -238,7 +274,7 @@ class People:
                     right += s.person == said["who"]
                 if is_reviewed(s) or s.end - s.start < MIN_S or len(s.text.split()) < MIN_WORDS:
                     continue
-                if mine and alone and d["lead"] > 0:
+                if mine and alone and _by_voice(s) and d["lead"] > 0:
                     voice.append((d["sure"], d["lead"], self._show(sid, d, sure=round(100 * d["sure"]))))
                 if not said:
                     continue

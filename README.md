@@ -34,15 +34,16 @@ Also `labeled.json` with the same data. Uncertainty is shown, never guessed: `Un
 3. Find speech turns and overlap with pyannote (`speaker-diarization-community-1`), in 15-minute chunks that resume after interruption.
 4. Build a voiceprint for each segment (segments are at most 10 seconds long) and match it to voices you have named. Segments that match nobody stay `unknown`. Voiceprints are saved in batches, so this step resumes too.
 5. You name voices by ear until everyone in the group has at least 5 clips and unknown speech is 20% or less.
-6. For a game, add roles (narration, NPC, PC, out of character) with Claude Code in headless mode. It sees text only, with tools disabled and an empty working directory. Without Claude Code you get person labels only.
-7. Review flagged moments by ear, one question per line. Corrections teach the voice library (only from lines of at least 1 second). Answer `g` for someone outside the group: the line shows as `Guest` and teaches nothing.
+6. Settle the lines the voices left open: Claude reads the conversation together with how well each voice fits, and names a line only when it is sure enough. These lines are marked `[from the conversation]`.
+7. For a game, add roles (narration, NPC, PC, out of character) with Claude Code in headless mode. It sees text only, with tools disabled and an empty working directory. Without Claude Code you get person labels only.
+8. Review flagged moments by ear, one question per line. Corrections teach the voice library (only from lines of at least 1 second). Answer `g` for someone outside the group: the line shows as `Guest` and teaches nothing.
 
 Why matching per segment instead of trusting the model's speaker groups: see [docs/decisions.md](docs/decisions.md). In short, the groups merged different people.
 
 ## Privacy
 
 - Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
-- The only thing that leaves the machine is transcript text, sent to Claude Code: for the roles, the shared-line check, a summary, the overview and a write-up of a person. Skip it by not installing Claude Code.
+- The only thing that leaves the machine is transcript text, sent to Claude Code: for who is talking, the roles, the shared-line check, a summary, the overview and a write-up of a person. Skip it by not installing Claude Code.
 - The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
 - Models are downloaded from Hugging Face, once.
 - Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.

@@ -38,6 +38,8 @@ def _flag_text(flag: str) -> str | None:
         return "[unclear: " + flag[len("unclear:"):].replace("|", " or ") + "]"
     if flag == "unclear-role":
         return "[unclear role]"
+    if flag.startswith("from-words"):
+        return "[from the conversation]"
     if flag == "inferred-short":
         return "[voice inferred]"
     return None  # unknown-voice is already shown as "Unknown voice"

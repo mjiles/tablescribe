@@ -228,6 +228,8 @@ def test_finish_does_not_send_unknown_voice_lines_to_claude(tmp_path):
     prompts = []
 
     def runner(prompt):
+        if "LINES:\n" not in prompt:
+            return "[]"
         prompts.append(prompt)
         return json.dumps([{"id": 1, "role": "narration", "text": "Zorp waves"}])
     pipeline.finish_session(s, CFG, VoiceLibrary(tmp_path / "v"), runner)

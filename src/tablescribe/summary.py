@@ -148,7 +148,7 @@ def teaching_lines(segments: list[Segment], embs: dict[int, np.ndarray], lib: Vo
     ranked = []
     for s in segments:
         v = embs.get(s.id)
-        if (v is None or s.id in blocked or is_reviewed(s) or {"crosstalk", "several"} & set(s.flags)
+        if (v is None or s.id in blocked or is_reviewed(s) or {"crosstalk", "several", "from-words", "from-words-shared"} & set(s.flags)
                 or not 2.0 <= s.end - s.start <= 8.0 or len(s.text.split()) < 4
                 or not np.all(np.isfinite(v))):
             continue

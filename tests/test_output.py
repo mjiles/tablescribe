@@ -60,6 +60,8 @@ class Runner:
         self.fail_after = fail_after
 
     def __call__(self, prompt):
+        if "LINES:\n" not in prompt:
+            return "[]"  # who was there, shared lines, open lines
         if self.fail_after is not None and len(self.prompts) >= self.fail_after:
             self.prompts.append(prompt)
             raise RuntimeError("laptop slept")

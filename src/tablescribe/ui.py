@@ -86,6 +86,8 @@ def _note(s: Segment) -> str:
             return " and ".join(f[len("unclear:"):].split("|")) + " together?"
     if "several" in s.flags:
         return "Several people"
+    if any(f.startswith("from-words") for f in s.flags):
+        return "From the conversation"
     return "More than one person?" if "crosstalk" in s.flags else ""
 
 

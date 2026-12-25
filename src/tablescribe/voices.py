@@ -8,6 +8,7 @@ import numpy as np
 
 from tablescribe.models import Segment
 
+FROM_WORDS = "from-words"  # mark on a line named from the conversation (settle.py)
 NEIGHBOUR_WINDOW = 5.0  # seconds a short segment may borrow a neighbour's voice from
 
 
@@ -115,6 +116,7 @@ CROSSTALK_FACTOR = 0.27  # flagged lines naming the right single person: 20 of 7
 SOLO = 0.81              # unflagged lines with one person talking: 72 of 89, two answer keys
 CLOSE_FACTOR = 0.2       # two voices scoring alike: all 7 such lines heard were both people
 BORROWED = 0.5           # too short to match, named after a nearby line
+WORDS_ALONE, WORDS_SHARED = 0.88, 0.70  # named from the conversation, two answer keys
 MOST = 0.97              # never claim certainty about a line nobody checked
 
 
@@ -131,6 +133,9 @@ def chances(segments: list[Segment], embs: dict[int, np.ndarray],
             out[s.id] = min(shared if shared is not None else SOLO, MOST)
             continue
         if s.person is None:
+            continue
+        if any(f.startswith(FROM_WORDS) for f in s.flags):
+            out[s.id] = WORDS_ALONE if FROM_WORDS in s.flags else WORDS_SHARED
             continue
         v, p = embs.get(s.id), BORROWED
         if v is not None and s.person in people and np.all(np.isfinite(v)):
@@ -174,7 +179,7 @@ def apply_matches(
         if s.confirmed:  # a human heard this one; never relabel it
             continue
         s.flags = [f for f in s.flags if f not in ("unknown-voice", "inferred-short")
-                   and not f.startswith("unclear:")]
+                   and not f.startswith(("unclear:", FROM_WORDS))]
         emb = seg_embs.get(s.id)
         if emb is None and short_embs and s.id in short_embs:
             ranked = lib.scores(short_embs[s.id], centers)

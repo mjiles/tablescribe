@@ -3,6 +3,7 @@ voiceprints -> match. Each stage saves its output; a finished stage is skipped."
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -21,7 +22,8 @@ from tablescribe.output import to_json, to_markdown
 from tablescribe import roles
 from tablescribe.roles import UNCLEAR, ClaudeRunner, assign_roles
 from tablescribe.transcribe import FasterWhisperTranscriber, Transcriber, transcribe
-from tablescribe.settings import NAMING, SHARING
+from tablescribe.settings import NAMING, SHARING, WORDS
+from tablescribe.settle import apply_settled, find_settled, load_absent, load_settled
 from tablescribe.several import MAYBE, SURE, apply_several, find_several, load_chances
 from tablescribe.split import split_session
 from tablescribe.voices import VoiceLibrary, apply_matches
@@ -40,12 +42,14 @@ class Settings:
     max_unknown_share: float = 0.20
     several_sure: float = SURE
     several_maybe: float = MAYBE
+    words: tuple[int, int, int] = WORDS["normal"]
 
     @classmethod
     def of(cls, cfg: TableConfig) -> "Settings":
         """With the choices made on the settings page."""
         (threshold, margin), (sure, maybe) = NAMING[cfg.naming], SHARING[cfg.sharing]
-        return cls(threshold=threshold, margin=margin, several_sure=sure, several_maybe=maybe)
+        return cls(threshold=threshold, margin=margin, several_sure=sure, several_maybe=maybe,
+                   words=WORDS[cfg.naming])
 
 
 @dataclass
@@ -96,11 +100,36 @@ def embed_short(session: Session, e: Embedder) -> None:
 
 def rematch(session: Session, segments: list[Segment], lib: VoiceLibrary,
             settings: Settings) -> None:
-    """Name every line again from what is saved: voiceprints, short clips, shared lines."""
+    """Name every line again from what is saved: voiceprints, short clips, shared lines,
+    and what the conversation settled."""
+    absent = load_absent(session)
+    if absent:
+        lib = VoiceLibrary(lib.root, [p for p in lib.people() if p not in absent])
     apply_matches(segments, load_embeddings(session), lib, settings.threshold,
                   settings.margin, load_short(session))
     apply_several(segments, load_chances(session, segments), settings.several_sure,
                   settings.several_maybe)
+    apply_settled(segments, load_settled(session, segments), lib.people(), settings.words)
+
+
+def _read(session: Session, segments: list[Segment], cfg: TableConfig, lib: VoiceLibrary,
+          runner: ClaudeRunner, settings: Settings) -> None:
+    """What the words can tell: who was not there, shared lines, and the open lines."""
+    from tablescribe.people import note_absent, read_context  # it imports this module
+    before = load_absent(session)
+    try:
+        read_context(session, cfg, runner, segments)
+        if note_absent(session, segments, cfg) != before:
+            rematch(session, segments, lib, settings)
+    except Exception as e:  # must never stop the transcript from being written
+        warnings.warn(f"reading the words: {e}")
+    shared = find_several(session, segments, cfg, runner)
+    apply_several(segments, shared, settings.several_sure, settings.several_maybe)
+    if session.done("embeddings"):
+        settled = find_settled(session, segments, cfg, lib, runner,
+                               {**load_short(session), **load_embeddings(session)},
+                               shared, load_absent(session))
+        apply_settled(segments, settled, lib.people(), settings.words)
 
 
 def _convert(m4a: Path, session: Session) -> None:
@@ -301,9 +330,7 @@ def finish_session(session: Session, cfg: TableConfig, lib: VoiceLibrary,
     segments = load_segments(session.matched)
     answers = _Answers(session)
     if runner is not None:
-        own = Settings.of(cfg)
-        apply_several(segments, find_several(session, segments, cfg, runner), own.several_sure,
-                      own.several_maybe)
+        _read(session, segments, cfg, lib, runner, Settings.of(cfg))
         save_json(session.matched, segments)
     _resume(segments, session)
     # Every line without a role, including reviewed lines whose speaker was
