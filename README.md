@@ -1,8 +1,12 @@
 # tablescribe
 
-A local command-line tool that turns a one-phone recording of a group in a room into a transcript labeled by who is talking, with flags where it is not sure. It works for conversations, meetings and interviews. For tabletop games it also tells narration, characters and table talk apart.
+Record a group in a room on one phone. Get back a transcript that says who was talking, and says so when it is not sure.
 
-Everything runs on a CPU-only Windows laptop. Audio never leaves the machine.
+![A session set like a script, with a strip above it showing who talked when](docs/images/transcript.png)
+
+It works for conversations, meetings and interviews. For tabletop games it also tells narration, characters and table talk apart. The recording is processed on an ordinary Windows laptop with no graphics card, and the audio never leaves it.
+
+(The campaign in these pictures is invented. The summaries, answers and conflicts in them are what the tool wrote about it.)
 
 ## The problem
 
@@ -11,6 +15,21 @@ It began with my own tabletop game, recorded on one phone placed on the table. S
 ## Who it is for
 
 Someone who records the same group more than once with a phone, and is willing to spend about an hour teaching the tool their voices. The others do nothing. The person running the tool names voices and reviews flagged moments.
+
+## After a session
+
+A browser page, running only on your computer, takes it from there.
+
+- **Review.** Ten questions at most: who said the lines the story turns on, then the voices it knows least. Your answers settle other lines too, and the summaries are rewritten from the result.
+- **Ask.** A question about any session gets a short answer, and every point links to the moment it rests on. If the answer is not there, it says so.
+- **Previously on.** A recap to share with the group. It cannot be copied until the host has approved those exact words.
+- **Continuity.** Your notes next to what was said, where both cannot be true.
+
+![A question answered from three sessions, each point linked to where it was said](docs/images/ask.png)
+
+![A note and a line from the table that contradict each other](docs/images/continuity.png)
+
+There is also search across every session, a page for each person, a brief for the next session, a look at who has been quiet, and a send button for an Obsidian vault. More in [docs/ui.md](docs/ui.md).
 
 ## What you get
 
@@ -129,9 +148,23 @@ About 7 hours for a 4-hour session, so it is an overnight job. Speaker separatio
 
 ## Results
 
-Spike (48 clips labeled by ear from a 20-minute excerpt): matching each segment to the closest named voice was right on 32 of 35 single-speaker clips (91%). Among the 31 confident calls, all 31 were right; the other 4 were left unknown or unclear for review. The separation model's own groups mixed people, which is why the tool does not use them.
+Scored on a 6-minute stretch from each of two real sessions, labeled by ear without seeing the tool's answers:
 
-First real session (85 minutes, scored on a 6-minute stretch labeled blind by ear): when the tool names a speaker it is right 86% of the time, and it names someone wrongly on 8% of lines. It leaves 46% of lines unclear, mostly where it hears people talking over each other. Role accuracy is 58%. A second session, scored after settings were fixed, was much harder: half of its clips had several people talking. There the name was right on 52% of the lines it named, and 56% were left unclear. On the same session, a summary written from the labeled transcript made no wrong "who did this" claims where the plain one made one, and its questions pointed to specific lines to check. Details and the breakdown: [docs/evaluation.md](docs/evaluation.md).
+| Lines | First session | Second session, much more talking over each other |
+|---|---|---|
+| Right person | 80% | 65% |
+| Left unsure | 15% | 22% |
+| Wrong person | 6% | 12% |
+
+These are averages of three runs, so they do not add up to exactly 100%. **Read them as a best case:** the last step's rules were chosen on these same two stretches. A session that played no part in any choice comes next.
+
+The step that made the largest difference reads the conversation together with how well each voice fits. Before it, the tool had the right person on 65% and 55% of lines. The earlier history, including what did not work, is in [docs/evaluation.md](docs/evaluation.md) and [docs/decisions.md](docs/decisions.md).
+
+Other checks, each small:
+
+- **Continuity:** eleven made-up notes about real sessions. All six wrong ones were found, and none of the five right ones was flagged.
+- **Summaries:** on one session, a summary written from the labeled transcript made no wrong "who did this" claims, where one written from a plain transcript made one.
+- **Roles** (narration, character or table talk) were right on 58% of lines when first measured, which is the weakest part.
 
 ## Limits
 

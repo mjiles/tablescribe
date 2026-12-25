@@ -91,3 +91,15 @@ A second 6-minute stretch, from a different session, was labeled by ear after li
 Nine clips went from wrong to right and none the other way. Of the 15 cut lines in the stretch, 14 really were shared.
 
 The clips were the lines as cut, which favors the cut version a little. Scored per line, as above, the cut version is right on 23% of lines, wrong on 21% and unclear on 56%. A clip with several people can never count as right, so this session's ceiling is low. When the tool named one person it was right 52% of the time, against 86% in the first session: most of the misses are lines where a second person was also talking and nothing flagged it.
+
+## Settling open lines from the conversation
+
+The voices left about a third of the lines open. A last step reads the conversation together with how well each voice fits, and names a line only when it is sure enough. Averages of three runs on the same two stretches:
+
+| Lines | First session, before | After | Second session, before | After |
+|---|---|---|---|---|
+| Right person | 65% | 80% | 55% | 65% |
+| Left unsure | 31% | 15% | 35% | 22% |
+| Wrong person | 4% | 6% | 9% | 12% |
+
+It names more lines and gets a few more wrong. The rules were chosen on these same lines, so this is a best case until a third session is scored. What was tried and dropped is in [decisions.md](decisions.md).

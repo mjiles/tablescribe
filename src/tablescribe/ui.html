@@ -250,6 +250,8 @@ dialog input { width: 100%; }
 
 <script>
 "use strict";
+// a moment is linked once, however many points of it were used
+const once = refs => refs.filter((f, i) => i === refs.findIndex(g => g.session === f.session && Math.floor(g.start) === Math.floor(f.start)));
 const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
@@ -755,7 +757,7 @@ function drawBrief({brief: b, any}) {
     el("p", {class: "recap"}, !game ? `One page from every ${one()}: ${Object.values(parts).join(", ").toLowerCase()}. Each point links to where it was said.` : "Promises still open, questions nobody has answered, each character's last big moment, and what your NPCs have already told the party."), ...write];
   const point = d => el("div", {class: "point"},
     el("p", {}, d.who && el("b", {}, d.who + ": "), d.text),
-    ...d.from.map(f => el("button", {class: "plain", title: "Hear where this comes from", onclick: guard(() => goTo(f.session, f.start))}, `${f.title || "Session " + f.number}, ${clock(f.start)}`)));
+    ...once(d.from).map(f => el("button", {class: "plain", title: "Hear where this comes from", onclick: guard(() => goTo(f.session, f.start))}, `${f.title || "Session " + f.number}, ${clock(f.start)}`)));
   const part = (name, items) => items.length ? [el("h3", {}, name), ...items.map(point)] : [];
   return [el("h3", {}, b.heading), b.ending && el("p", {class: "recap"}, b.ending),
     el("p", {class: "hint"}, `Written ${b.made} from the transcripts, which have mistakes. Check a line before you rely on it.`), ...write,
@@ -800,7 +802,7 @@ function drawPerson(p) {
   const open = d => el("button", {class: "plain", onclick: guard(() => goTo(d.session, d.start))}, `${d.title}, ${clock(d.start)}`);
   const lines = (items, none) => items.length ? items.map(d => el("div", {class: "take"}, row(d), open(d))) : [el("p", {}, none)];
   const write = (all, name, main) => el("button", {class: main ? "main" : "", disabled: !!job.busy, onclick: guard(async () => refresh(await api("person", {who, all})))}, name);
-  const points = items => items.map(d => el("div", {class: "point"}, el("p", {}, d.text), ...d.from.map(at)));
+  const points = items => items.map(d => el("div", {class: "point"}, el("p", {}, d.text), ...once(d.from).map(at)));
   const answer = (d, name) => el("button", {onclick: guard(async e => {
     for (const b of e.target.parentNode.querySelectorAll("button")) b.disabled = true;
 
@@ -1094,7 +1096,7 @@ function drawAsk(all, shown = null) {
   const game = state.words.game, box = el("input", {type: "text", maxLength: 400, "aria-label": "Your question", autocomplete: "off", placeholder: game ? "Who promised us what?" : "What did we agree on?", value: asking});
   const send = el("button", {class: "main", type: "submit"}, "Ask"), out = el("div", {"aria-live": "polite"});
   const answer = d => el("section", {class: "answered"}, el("h3", {}, d.question), el("p", {class: "recap"}, d.answer),
-    ...d.points.map(p => el("div", {class: "point"}, el("p", {}, p.text), ...p.from.map(source))),
+    ...d.points.map(p => el("div", {class: "point"}, el("p", {}, p.text), ...once(p.from).map(source))),
     el("p", {class: "hint", style: "margin-top:12px"}, `Asked ${d.made}. ${d.found ? "From transcripts that have mistakes: check a line before you rely on it." : "I read the passages that fit your words best, not every line. Other words may find it."}`));
   const form = el("form", {class: "question", onsubmit: guard(async e => {
     e.preventDefault(); const question = box.value.trim(); if (!question) return;
@@ -1136,8 +1138,8 @@ function drawRecap({recap: r}) {
   text.onblur = () => { if (wait) save(); };
   buttons();
   return [el("h3", {}, `After ${r.title}`), r.outdated && el("p", {}, `There is a newer ${one()} since this was written.`), bad, info, text, acts,
-    ...(r.check.length ? [el("h3", {}, "Does everyone know this?"), el("p", {class: "hint"}, "In the draft, but perhaps only some of the characters saw it."), ...r.check.map(c => el("div", {class: "point"}, el("p", {}, c.text), ...c.from.map(source)))] : []),
-    el("h3", {}, "Where the draft comes from"), ...r.parts.map(p => el("div", {class: "point"}, el("p", {class: "hint"}, p.text.length > 90 ? p.text.slice(0, 90).replace(/\s\S*$/, "") + "\u2026" : p.text), ...p.from.map(source))),
+    ...(r.check.length ? [el("h3", {}, "Does everyone know this?"), el("p", {class: "hint"}, "In the draft, but perhaps only some of the characters saw it."), ...r.check.map(c => el("div", {class: "point"}, el("p", {}, c.text), ...once(c.from).map(source)))] : []),
+    el("h3", {}, "Where the draft comes from"), ...r.parts.map(p => el("div", {class: "point"}, el("p", {class: "hint"}, p.text.length > 90 ? p.text.slice(0, 90).replace(/\s\S*$/, "") + "\u2026" : p.text), ...once(p.from).map(source))),
     ...(r.before && !r.approved ? [el("h3", {}, "The last one you approved"), el("p", {class: "hint"}, r.before.title), ...r.before.text.split(/\n+/).map(x => el("p", {class: "recap"}, x))] : [])];
 }
 
@@ -1153,7 +1155,7 @@ function drawContinuity(c) {
   })();
   const clash = f => { const box = el("section", {class: "clash"}); box.append(el("h4", {}, f.name),
     el("dl", {}, el("div", {}, el("dt", {}, "Your note"), el("dd", {}, `\u201C${f.quote}\u201D`)), el("div", {}, el("dt", {}, "At the table"), el("dd", {}, f.said))),
-    el("p", {class: "hint"}, f.why), el("div", {class: "point"}, ...f.from.map(source)),
+    el("p", {class: "hint"}, f.why), el("div", {class: "point"}, ...once(f.from).map(source)),
     el("button", {class: "plain", onclick: () => settle(f, box)}, "Not a conflict")); return box; };
   const clear = c.found.filter(f => f.sure === "clear"), maybe = c.found.filter(f => f.sure !== "clear");
   return [el("h3", {}, "Notes against the table"), intro, job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
