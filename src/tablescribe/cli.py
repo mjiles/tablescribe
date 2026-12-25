@@ -455,6 +455,80 @@ def brief(data: Path = DataOpt, table: Path = TableOpt) -> None:
         raise CliError(str(e)) from None
 
 
+def _written(ctx: "Ctx", work):
+    """Run something that needs Claude, with its failure as a plain message."""
+    _, _, _, runner, *_ = build_deps(ctx.cfg)
+    if runner is None:
+        raise CliError("Claude Code is not available.")
+    try:
+        return work(runner)
+    except (RuntimeError, ValueError) as e:
+        raise CliError(str(e)) from None
+
+
+@app.command()
+@_guard
+def ask(question: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Answer a question from every finished session (sends the passages that fit to Claude)."""
+    from tablescribe.ask import ask as answer
+    from tablescribe.search import Library
+
+    ctx = _ctx(data, table)
+    got = _written(ctx, lambda r: answer(question, ctx.data, ctx.cfg, Library(ctx.data, ctx.cfg.part_order), r))
+    typer.echo(got["answer"])
+    for p in got["points"]:
+        typer.echo(f"- {p['text']} ({', '.join(dict.fromkeys(f['title'] for f in p['from']))})")
+
+
+@app.command()
+@_guard
+def recap(data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Draft a recap of the last session for the players (sends text only to Claude)."""
+    from tablescribe.recap import write_recap
+
+    ctx = _ctx(data, table)
+    got = _written(ctx, lambda r: write_recap(ctx.data, ctx.cfg, r))
+    typer.echo(got["text"])
+    for c in got["check"]:
+        typer.echo(f"Check before you read it out: {c['text']}")
+
+
+@app.command()
+@_guard
+def continuity(data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Compare your notes with what was said. Text marked as secret is never sent."""
+    from tablescribe.continuity import check, conflicts
+    from tablescribe.search import Library
+    from tablescribe.roles import ClaudeCodeRunner
+    from tablescribe.continuity import MODEL
+
+    ctx = _ctx(data, table)
+
+    def work(r):
+        return check(ctx.data, ctx.cfg, ClaudeCodeRunner(model=MODEL) if isinstance(r, ClaudeCodeRunner) else r,
+                     Library(ctx.data, ctx.cfg.part_order))
+    got = _written(ctx, work)
+    found = conflicts(got)
+    for f in found:
+        typer.echo(f"{f['name']}: your note says \"{f['quote']}\". At the table: {f['said']}")
+    typer.echo(f"{got['compared']} notes compared, {len(found)} possible conflicts.")
+
+
+@app.command()
+@_guard
+def wrapup(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """After a review: bring the summary, player pages, brief and recap up to date."""
+    from tablescribe.wrapup import bring_up_to_date
+
+    ctx = _ctx(data, table)
+    _existing(ctx, session, "labeled")
+    steps = _written(ctx, lambda r: bring_up_to_date(ctx.data, ctx.cfg, session, r))
+    for s in steps:
+        typer.echo(f"{s['name']}: {s['state']}{' - ' + s['why'] if s.get('why') else ''}")
+    if all(s["state"] == "failed" for s in steps):
+        raise CliError(steps[0]["why"])
+
+
 @app.command()
 @_guard
 def person(who: str, everything: bool = typer.Option(False, "--all", help="Read every recording, not only the latest."),

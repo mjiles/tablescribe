@@ -22,6 +22,7 @@ import numpy as np
 import soundfile as sf
 
 from tablescribe.archive import Session
+from tablescribe.ask import MAX_QUESTION, ask, asked
 from tablescribe.audio import clip_bounds, read_clip
 from tablescribe.backup import default_folder, make_backup
 from tablescribe.brief import as_text, heading, is_outdated, load_brief, recordings
@@ -29,6 +30,7 @@ from tablescribe.brief import progress as brief_progress
 from tablescribe.characters import collect, load_notes, save_notes
 from tablescribe.cli import _SAFE_ID, session_id_for
 from tablescribe.config import TableConfig
+from tablescribe.continuity import conflicts, load_check, settle
 from tablescribe.evaluate import GoldLine, answer_key_ids, load_gold, score
 from tablescribe.flags import GUEST, is_reviewed
 from tablescribe.gold import CROSSTALK, NOBODY, UNSURE, _save, pick_stretch
@@ -40,9 +42,10 @@ from tablescribe.people import People, matching_prints
 from tablescribe.people import progress as people_progress
 from tablescribe.naming import NamingRound, table_members
 from tablescribe.output import to_markdown
+from tablescribe.recap import change_recap, load_recap
 from tablescribe.pipeline import Settings, load_embeddings, readiness, rematch
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
-from tablescribe.roles import _clean_role, _role_ok
+from tablescribe.roles import ClaudeCodeRunner, _clean_role, _role_ok
 from tablescribe.summary import is_uncertain, line_at, load_summary, teaching_lines
 from tablescribe.search import Library
 from tablescribe.send import SendError, parts_of, send, session_number
@@ -52,6 +55,7 @@ from tablescribe.several import load_chances
 from tablescribe.spotlight import report
 from tablescribe.voices import VoiceLibrary, chances
 from tablescribe.volume import gains, measure, shape
+from tablescribe.wrapup import (finish_review, load_review, load_steps, pick, questions, start_review)
 
 CONTEXT_S = 3.0
 MAX_CLIP_S = 60.0
@@ -60,6 +64,7 @@ AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
 MAX_JSON = 100_000
 SEVERAL_PEOPLE = "Several at once"
 BRIEF = "~brief"  # the brief's place in the job list; not a possible session name
+RECAP, CHECK = "~recap", "~continuity"
 PERSON = "~person:"  # followed by who the write-up is about
 BACKUP_EVERY_S = 6 * 3600
 
@@ -137,7 +142,7 @@ class App:
     def __init__(self, data: Path, table: Path, cfg: TableConfig, lib: VoiceLibrary):
         self.data, self.table_file, self.lib = Path(data), Path(table), lib
         self.jobs = Jobs(self.data, table)
-        self.lock = threading.RLock()
+        self.lock, self.asking = threading.RLock(), threading.Lock()
         self._use(cfg)
         self._open: dict[str, _Open] = {}
         self._naming: dict[str, _Naming] = {}
@@ -210,7 +215,8 @@ class App:
             item = {"id": p.name, "title": self.title(p.name), **self._summary(p.name, sess)}
             if job and job["sid"] == p.name:
                 what, share = progress(sess)
-                doing = {"finish": "Working out roles" if self.cfg.game else "Writing it up", "summary": "Writing the summary"}
+                doing = {"finish": "Working out roles" if self.cfg.game else "Writing it up", "summary": "Writing the summary",
+                         "wrapup": "Bringing everything up to date"}
                 item.update(busy=True, kind=job["kind"], doing=doing.get(job["kind"], what),
                             share=None if job["kind"] in doing else round(share, 3))
             elif p.name in self.jobs.failed:
@@ -221,10 +227,16 @@ class App:
                 except OSError:
                     pass  # still being read: next time
             sessions.append(item)
+        newest = recordings(self.data, self.cfg)[-1:]
+        for item in sessions:
+            if [item["id"]] == newest:
+                item["toReview"] = not (load_review(self.session(item["id"])) or {}).get("finished")
         writing = bool(job and job["sid"] == BRIEF)
         about = job["sid"][len(PERSON):] if job and job["sid"].startswith(PERSON) else ""
         words, failed = self.cfg.words, self.jobs.failed
-        return {"brief": {"busy": writing, "error": self.jobs.failed.get(BRIEF, ""),
+        return {"recap": {"busy": bool(job and job["sid"] == RECAP), "error": failed.get(RECAP, "")},
+                "continuity": {"busy": bool(job and job["sid"] == CHECK), "error": failed.get(CHECK, "")},
+                "brief": {"busy": writing, "error": self.jobs.failed.get(BRIEF, ""),
                           "share": round(brief_progress(self.data, self.cfg), 3) if writing else 0},
                 "person": {"busy": about, "share": round(people_progress(self.data), 3) if about else 0,
                            "errors": {k[len(PERSON):]: v for k, v in failed.items() if k.startswith(PERSON)}},
@@ -541,6 +553,106 @@ class App:
             raise Problem("There is no finished transcript yet.")
         return self._start(BRIEF, ["brief"])
 
+    # ---- ask, recap, continuity ----
+
+    def ask(self, body: dict) -> dict:
+        """Not under the lock and not a job: the page stays usable while Claude reads."""
+        q = body.get("question")
+        if not isinstance(q, str) or not q.strip() or len(q) > MAX_QUESTION:
+            raise Problem("Ask a question of up to 400 letters.")
+        if not recordings(self.data, self.cfg):
+            raise Problem("There is no finished transcript yet.")
+        if not self.asking.acquire(blocking=False):
+            raise Problem("Another question is being answered. Try again in a moment.", 409)
+        try:
+            return ask(q, self.data, self.cfg, Library(self.data, self.cfg.part_order), self.runner())
+        except (RuntimeError, ValueError) as e:
+            raise Problem(str(e)) from None
+        finally:
+            self.asking.release()
+
+    def runner(self):
+        """Hook: tests replace this."""
+        return ClaudeCodeRunner()
+
+    def asked(self) -> dict:
+        return {"asked": asked(self.data)}
+
+    def recap(self) -> dict:
+        got = load_recap(self.data)
+        if got:
+            newest = recordings(self.data, self.cfg)[-1:]
+            titles = lambda sids: self.title(sids[0]) if sids else ""  # noqa: E731
+            got = {**got, "title": titles(got["sessions"]), "outdated": newest != got["sessions"][-1:]}
+            if got.get("before"):
+                got["before"] = {**got["before"], "title": titles(got["before"]["sessions"])}
+        return {"recap": got}
+
+    def change_recap(self, body: dict) -> dict:
+        if body.get("write"):
+            if not recordings(self.data, self.cfg):
+                raise Problem("There is no finished transcript yet.")
+            return self._start(RECAP, ["recap"])
+        if not isinstance(body.get("text"), str):
+            raise Problem("Bad request.")
+        try:
+            change_recap(self.data, body["text"], body.get("approve") is True)
+        except ValueError as e:
+            raise Problem(str(e)) from None
+        return self.recap()
+
+    def continuity(self) -> dict:
+        saved = load_check(self.data)
+        return {"folders": self.cfg.notes, "made": saved and saved["made"],
+                "compared": saved["compared"] if saved else 0, "failed": saved["failed"] if saved else 0,
+                "settled": len(saved["settled"]) if saved else 0, "found": conflicts(saved) if saved else []}
+
+    def change_continuity(self, body: dict) -> dict:
+        if body.get("check"):
+            if not self.cfg.notes:
+                raise Problem("Choose the folders with your notes in Settings first.")
+            return self._start(CHECK, ["continuity"])
+        if self.jobs.current() and self.jobs.current()["sid"] == CHECK:
+            raise Problem("The check is still running. Try again when it is done.", 409)
+        try:
+            settle(self.data, str(body.get("key")), body.get("undo") is True)
+        except ValueError as e:
+            raise Problem(str(e)) from None
+        return self.continuity()
+
+    # ---- the review after a session ----
+
+    def review(self, sid: str) -> dict:
+        o, sess = self._opened(sid), self.session(sid)
+        got, steps = load_review(sess), load_steps(self.data)
+        return {"made": got and got["made"], "finished": got and got["finished"],
+                "summary": load_summary(sess) is not None,
+                "steps": steps["steps"] if steps and steps["session"] == sid else [],
+                "items": [{"line": s.id, "start": s.start, "words": s.text, "who": _who(s), "why": e["why"],
+                           "kind": e["kind"], "done": is_reviewed(s), "note": _note(s)}
+                          for e, s in questions(o.book.segments, got)] if got else []}
+
+    def review_start(self, sid: str, body: dict) -> dict:
+        """The questions, chosen now. They come partly from the summary, so that is first."""
+        got = self.summary(sid)
+        by = {s.id: s for s in self._opened(sid).book.segments}
+        items = [{**e, "end": by[e["line"]].end} for e in pick(got["story"], got["teach"])]
+        start_review(self.session(sid), items)
+        return self.review(sid)
+
+    def review_finish(self, sid: str, body: dict) -> dict:
+        """Use the answers on the rest of this session, then update all that is written from it."""
+        if self.jobs.current():
+            raise Problem("Something else is being worked on. Try again when it is done.", 409)
+        sess, changed = self.session(sid), 0
+        got = load_review(sess)
+        if not got:
+            raise Problem("Start the review first.")
+        if any(is_reviewed(s) for _, s in questions(self._opened(sid).book.segments, got)):
+            changed = len(self.recheck(sid, {})["changed"])
+        finish_review(sess)
+        return {**self._start(sid, ["wrapup", sid]), "changed": changed}
+
     # ---- one person ----
 
     def person(self, who: str) -> dict:
@@ -664,7 +776,7 @@ class App:
         return {"kinds": [{"id": k.id, "name": k.name, "host": k.host} for k in KINDS.values()],
                 "kind": cfg.kind, "host": cfg.host, "players": cfg.players,
                 "glossary": cfg.glossary, "naming": cfg.naming, "sharing": cfg.sharing,
-                "even": cfg.even, "volume": cfg.volume, "npc_index": cfg.npc_index or "",
+                "even": cfg.even, "volume": cfg.volume, "notes": cfg.notes, "npc_index": cfg.npc_index or "",
                 "chosen": sorted(chosen), "file": self.table_file.exists(), "samples": samples,
                 "backup": {"folder": str(folder), "last": time.strftime(
                     "%Y-%m-%d %H:%M", time.localtime(zips[-1].stat().st_mtime)) if zips else ""}}
@@ -834,7 +946,7 @@ class _Body:
             pass
 
 
-_ACTIONS = {"answer": App.answer, "undo": App.undo, "name": App.name_clip,
+_ACTIONS = {"review-start": App.review_start, "review-finish": App.review_finish, "answer": App.answer, "undo": App.undo, "name": App.name_clip,
             "name-undo": App.undo_name, "name-end": App.end_naming,
             "finish": App.finish, "resume": App.resume, "role": App.role,
             "summarize": App.summarize, "recheck": App.recheck, "key-start": App.key_start,
@@ -919,7 +1031,8 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 with app.lock:
                     out = app.state()
                 return self._json(out)
-            if len(parts) == 2 and parts[0] == "api" and parts[1] in ("characters", "table", "settings"):
+            if len(parts) == 2 and parts[0] == "api" and parts[1] in (
+                    "characters", "table", "settings", "asked", "recap", "continuity"):
                 with app.lock:
                     out = getattr(app, parts[1])()
                 return self._json(out)
@@ -940,7 +1053,7 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                         raise Problem("That is not a stretch of the recording.") from None
                     return self._send(200, app.clip(sid, a, b, "around" in q), "audio/wav")
                 fn = {"transcript": app.transcript, "naming": app.naming,
-                      "summary": app.summary, "key": app.key}.get(what)
+                      "summary": app.summary, "review": app.review, "key": app.key}.get(what)
                 if fn or what == "markdown":
                     with app.lock:
                         out = fn(sid) if fn else {"text": app.markdown(sid)}
@@ -974,10 +1087,13 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             if not isinstance(body, dict):
                 raise Problem("Bad request.")
             change = {"characters": app.note_character, "settings": app.change_settings,
-                      "person": app.write_person}.get(parts[-1] if parts else "")
+                      "person": app.write_person, "recap": app.change_recap,
+                      "continuity": app.change_continuity}.get(parts[-1] if parts else "")
             if len(parts) == 2 and parts[0] == "api" and change:
                 with app.lock:
                     return self._json(change(body))
+            if parts == ["api", "ask"]:
+                return self._json(app.ask(body))
             if parts == ["api", "brief"]:
                 with app.lock:
                     return self._json(app.write_brief())

@@ -82,6 +82,14 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **Players do nothing.** The only human input is the person running the tool naming voices and reviewing flags.
 
+**Answers must point at lines.** The model that answers a question sees numbered lines and has to name the ones it used. Numbers that do not exist are dropped, and an answer left with none is not shown. Excerpts are chosen by rare words, plus a few other words the model suggests, so it is told never to claim that something was not said at all.
+
+**Secrets are cut before sending, by rules, not by a model.** The filter errs toward cutting too much: a tag takes the lines nested under it, a heading takes its section, a tag line takes the note. An early version cut only the tag line itself and let the rest of such a note through; there is a test for each of these forms now.
+
+**The continuity check quotes the note exactly.** A quote that is not in the note is dropped. Tested with eleven made-up notes about real sessions: all six wrong ones were found and none of the five right ones was flagged.
+
+**The recap needs approval of its exact words.** Changing a word takes the approval back, because the host knows what the players have not worked out yet and the program does not.
+
 ## Known limit
 
 The speaker-separation model itself is not retrained. tablescribe works around its mistakes (per-segment matching, cutting lines where the voice changes, review by ear) but does not fix them. Overlapping speech in particular is under-detected, which is why flagged moments are checked by ear.

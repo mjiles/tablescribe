@@ -15,4 +15,5 @@ glossary = ["Varnholt", "Ashenvale"]  # names and unusual words to listen for
 # [obsidian]
 # transcripts = 'C:\Vault\Transcripts'
 # npc_index = 'C:\Vault\Index.md'
+# notes = ['C:\Vault\Characters']  # folders the continuity check may send to Claude, without what is tagged #dm-only
 # part_order = ["s11-extra-b", "s11-extra-a", "s11"]

@@ -132,7 +132,7 @@ def line_at(segments: list[Segment], point: dict) -> Segment | None:
 
 
 def teaching_lines(segments: list[Segment], embs: dict[int, np.ndarray], lib: VoiceLibrary,
-                   members: list[str], blocked: set[int], limit: int = 8) -> list[tuple[Segment, str]]:
+                   members: list[str], blocked: set[int], limit: int = 10) -> list[tuple[Segment, str]]:
     """Lines whose answer would teach the voice library the most, with the likely person:
     one voice clearly ahead (two voices scoring alike is usually two people talking, which
     teaches nothing), someone it has heard little of, and unlike the clips it has."""

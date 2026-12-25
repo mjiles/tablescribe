@@ -27,6 +27,17 @@ Reviewing in a terminal walks through flagged lines one at a time, in an order I
 
 Not in the page: glossary import and batch runs. Those stay commands.
 
+## After a session
+
+- **Review** asks up to ten questions: who said the lines the story turns on, then the voices known least. The questions are fixed when it starts. Finishing uses the answers on the rest of the recording, then updates the summary, the page of everyone who was there, the brief and the recap. One part failing does not stop the others.
+- **Ask** answers a question from every recording. Passages are found on this computer and only those are sent. A claim that names no real line is dropped, and "I could not find that" is an answer.
+- **Previously on** drafts a recap for the players from the last session only, without what the host said outside the game. It can be copied only once the host has approved those exact words.
+- **Continuity** puts a note's words next to what was said where both cannot be true. Settled ones stay away.
+
+## Look
+
+Black on white (or the reverse), square corners, plain text for navigation. Colour means a person and nothing else; yellow marks a place. The transcript is set like a script: times in the margin, a name only when the speaker changes, table talk in grey. The strip above it shows who talked when and works as a slider, with the mouse or the arrow keys.
+
 ## Approaches considered
 
 - **A local page served by Python's standard library (chosen).** Nothing new to install, plays audio natively, and the browser does the layout work.

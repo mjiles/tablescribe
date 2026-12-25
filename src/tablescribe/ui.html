@@ -4,181 +4,233 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tablescribe</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23175c57'/%3E%3Cpath d='M4 6v4M8 3.5v9M12 6v4' stroke='white' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='1' fill='%23191919'/%3E%3Cpath d='M3 5h5M9 8h4M3 11h7' stroke='%23ffd84d' stroke-width='2'/%3E%3C/svg%3E">
 <style>
+/* Paper and ink. Colour is kept for people, and yellow for what is marked. */
 :root {
   color-scheme: light dark;
-  --bg: #f4f6f5; --panel: #ffffff; --ink: #1c2625; --soft: #5b6966; --line: #d9e0de;
-  --accent: #175c57; --on-accent: #ffffff; --tint: #e3eeec; --doubt: #8a5a00; --bad: #a3271f;
-  --p0: #1f5fa8; --p1: #a33a1e; --p2: #2f7032; --p3: #7d3f98; --p4: #8a6100; --p5: #b02a63; --p6: #0f6f7a; --p7: #5a5a5a;
+  --bg: #ffffff; --panel: #ffffff; --ink: #191919; --soft: #626262; --line: #d8d8d8; --rule: #191919;
+  --tint: #f1f1f1; --mark: #ffe680; --on-mark: #191919; --doubt: #8a5300; --bad: #b3201a;
+  --p0: #1f57b8; --p1: #b8401c; --p2: #2c7331; --p3: #7a3a9c; --p4: #856000; --p5: #b3245f; --p6: #0c6f7c; --p7: #5a5a5a;
+  --face: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+  --read: "Sitka Text", Charter, Georgia, serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141a19; --panel: #1c2423; --ink: #e4eae8; --soft: #9daca8; --line: #303b39;
-    --accent: #6cc3b9; --on-accent: #0d1f1d; --tint: #23312f; --doubt: #e0b050; --bad: #f0897f;
-    --p0: #86b6f0; --p1: #f09a7c; --p2: #8bcf8e; --p3: #cf9ee4; --p4: #dcb95c; --p5: #f291b6; --p6: #6fcbd6; --p7: #b5b5b5;
+    --bg: #161616; --panel: #1e1e1e; --ink: #ececec; --soft: #a3a3a3; --line: #383838; --rule: #ececec;
+    --tint: #252525; --mark: #f2cf4a; --on-mark: #161616; --doubt: #e6b04f; --bad: #f58a80;
+    --p0: #8ab4f8; --p1: #f49b78; --p2: #8ccf8c; --p3: #d0a2ea; --p4: #dcb95c; --p5: #f48fb5; --p6: #6fcbd8; --p7: #b5b5b5;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-button, input, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 12px; }
-button:hover { border-color: var(--accent); }
-button:disabled { opacity: .5; cursor: default; border-color: var(--line); }
-button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-button.plain { border-color: transparent; background: none; color: var(--accent); padding-inline: 6px; }
-button.plain:hover { text-decoration: underline; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 var(--face); }
+button, input, textarea, select { font: inherit; color: inherit; border-radius: 0; }
+button { cursor: pointer; border: 1px solid var(--soft); background: none; padding: 5px 12px; }
+button:hover { border-color: var(--ink); background: var(--tint); }
+button:disabled { opacity: .55; cursor: default; }
+button.main { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+button.main:hover { background: var(--soft); }
+button.plain { border: 0; background: none; padding: 5px 0; text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
+button.plain:hover { text-decoration-color: var(--ink); text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+input[type=search], input[type=text], input:not([type]), textarea, .tools select { border: 1px solid var(--soft); background: var(--bg); padding: 6px 9px; }
 
-.app { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: 100vh; }
-nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 16px 10px; gap: 12px; }
-nav > button[aria-current] { border-color: var(--accent); font-weight: 600; }
-nav h1 { font-size: 16px; font-weight: 650; margin: 0 8px; }
-#sessions { list-style: none; margin: 0; padding: 2px; overflow-y: auto; flex: 1; min-height: 0; }
-#sessions button { width: 100%; text-align: left; border-color: transparent; background: none; padding: 7px 10px; }
-#sessions button:hover { background: var(--tint); }
-#sessions button[aria-current] { background: var(--tint); font-weight: 600; }
-#sessions small { display: block; color: var(--soft); font-weight: 400; }
+.app { display: grid; grid-template-columns: 228px minmax(0, 1fr); height: 100vh; }
+nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 20px 0 14px; }
+nav h1 { font: 700 19px/1 var(--face); letter-spacing: -.01em; margin: 0 20px 18px; }
+nav h2 { font: 600 13px/1 var(--face); color: var(--soft); margin: 20px 20px 6px; }
+.places button, #sessions button, #settings { display: block; width: 100%; text-align: left; border: 0; padding: 5px 20px; }
+.places button[aria-current], #sessions button[aria-current], #settings[aria-current] { font-weight: 700; box-shadow: inset 5px 0 var(--mark); }
+#sessions { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+#sessions button { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+#sessions small { color: var(--soft); font-weight: 400; font-size: 13px; }
 #sessions small.bad { color: var(--bad); }
+.foot { padding-top: 12px; }
+.foot .main { margin: 0 20px 6px; }
 
-main { overflow-y: auto; min-width: 0; scroll-padding: 120px 0 80px; }
-header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 14px 28px 12px; }
-header h2 { margin: 0; font-size: 21px; font-weight: 650; }
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
-.tools input[type=search] { width: 220px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+main { overflow-y: auto; min-width: 0; scroll-padding: 230px 0 80px; }
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 16px 32px 0; border-bottom: 1px solid var(--rule); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 28px; }
+header h2 { margin: 0 0 10px; font: 700 25px/1.15 var(--face); letter-spacing: -.01em; }
+header > :not(h2, .tabs) { flex-basis: 100%; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.tabs button { border: 0; background: none; padding: 5px 0 9px; color: var(--soft); }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-pressed=true] { color: var(--ink); font-weight: 650; box-shadow: inset 0 -4px var(--mark); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 4px 0 10px; }
+.tools input[type=search] { width: 220px; }
 .tools label { display: flex; gap: 6px; align-items: center; }
 .tools .gap { flex: 1; }
-.notice { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; padding: 8px 12px; background: var(--tint); border-radius: 7px; }
+.notice { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; margin-bottom: 10px; border-left: 5px solid var(--mark); background: var(--tint); }
 
-#lines { padding: 10px 16px 45vh; max-width: 1020px; }
-.line { border-radius: 8px; content-visibility: auto; contain-intrinsic-size: auto 38px; }
-.line.open { background: var(--panel); box-shadow: 0 0 0 1px var(--line); margin: 8px 0; content-visibility: visible; }
-.row { display: grid; grid-template-columns: 66px 172px minmax(0, 1fr); gap: 12px; width: 100%; text-align: left; border: 0; background: none; padding: 7px 12px; border-radius: 8px; align-items: baseline; }
-.row:hover { background: var(--tint); }
+.timeline { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 10px; padding-bottom: 8px; }
+.timeline ol { list-style: none; margin: 0; padding: 0; font-size: 12px; line-height: 11px; text-align: right; }
+.timeline li { height: 11px; overflow: hidden; white-space: nowrap; }
+.timeline canvas { width: 100%; display: block; cursor: pointer; }
+.timeline output { grid-column: 2; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; min-height: 17px; }
+
+#lines { padding: 12px 20px 45vh; max-width: 980px; }
+.line { content-visibility: auto; contain-intrinsic-size: auto 34px; }
+.line.open { border: 1px solid var(--rule); margin: 10px 0; content-visibility: visible; }
+.row { display: grid; grid-template-columns: 58px 128px minmax(0, 1fr); gap: 14px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 12px; align-items: baseline; }
 .open .row:hover { background: none; }
-.time { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 13px; }
-.playing .time { color: var(--accent); font-weight: 700; }
-.who b { font-weight: 620; }
-.who small { display: block; color: var(--soft); font-size: 12.5px; }
+.time { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; white-space: nowrap; }
+.go { font: normal 9px "Segoe UI Symbol", sans-serif; margin-right: 4px; visibility: hidden; }
+.row:hover .go, .row:focus-visible .go, .playing .go { visibility: visible; }
+.playing .time { color: var(--ink); font-weight: 700; }
+.playing .words { background: var(--mark); color: var(--on-mark); }
+.who b { font-weight: 700; }
+.who small { display: block; color: var(--soft); font-size: 12.5px; line-height: 1.3; }
 .who .doubt { color: var(--doubt); }
-.words { font: 16.5px/1.5 "Sitka Text", Georgia, serif; overflow-wrap: anywhere; }
-.check { color: var(--accent); font-family: "Segoe UI Symbol", sans-serif; font-size: 13px; }
+.words { font: 16.5px/1.5 var(--read); overflow-wrap: anywhere; }
+.aside .words { color: var(--soft); }
+.aside .role { display: none; }
+.open .role, .some .role { display: block; }
+#lines:not(.some) .same:not(.open) .who { opacity: 0; }
+#lines:not(.some) .same:not(.open) .row { padding-top: 0; }
+#lines:not(.some) .same:not(.open) .row:is(:hover, :focus-visible) .who { opacity: 1; }
+.check { font-family: "Segoe UI Symbol", sans-serif; font-size: 12px; }
 
-.fix { padding: 4px 12px 14px 90px; display: grid; gap: 10px; }
-.people { display: flex; flex-wrap: wrap; gap: 7px; }
-.people button { display: flex; gap: 7px; align-items: center; }
-.people button::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--soft)); }
-.people button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
-.people kbd, .as kbd, .acts kbd { font: 11.5px "Segoe UI", sans-serif; color: var(--soft); margin-left: 6px; }
-.people kbd { margin-left: 0; font: 11.5px "Segoe UI", sans-serif; color: var(--soft); }
-.fix textarea { width: 100%; font: 16px/1.5 "Sitka Text", Georgia, serif; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; resize: vertical; }
-.acts { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-.hint { color: var(--soft); font-size: 13.5px; margin: 0; }
+.fix { padding: 4px 12px 16px 84px; display: grid; gap: 12px; }
+.people, .as { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.people button { box-shadow: inset 0 -3px var(--c, var(--soft)); padding-bottom: 7px; }
+.people button[aria-pressed=true], .as button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+kbd { font: 12px var(--face); opacity: .7; margin-left: 7px; }
+.fix textarea { width: 100%; font: 16px/1.5 var(--read); resize: vertical; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.hint { color: var(--soft); font-size: 14px; margin: 0; }
+.as button { padding: 3px 10px; }
+.as input { width: 180px; padding: 3px 9px; }
 
-.tabs { display: flex; gap: 4px; margin: 8px 0 -4px -8px; }
-.tabs button { border-color: transparent; background: none; padding: 4px 8px; color: var(--soft); border-radius: 7px 7px 0 0; }
-.tabs button[aria-pressed=true] { color: var(--ink); font-weight: 620; box-shadow: inset 0 -2px 0 var(--accent); }
-.as { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
-.as button { padding: 4px 10px; font-size: 14px; }
-.as button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
-.as input { width: 180px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-.page { max-width: 1020px; padding: 18px 28px 45vh; }
-.page h3 { font-size: 16px; font-weight: 650; margin: 28px 0 4px; }
+.page { max-width: 900px; padding: 24px 32px 45vh; }
+.page h3 { font: 700 18px/1.25 var(--face); margin: 36px 0 6px; }
 .page h3:first-child { margin-top: 0; }
-.page .recap { font: 17px/1.6 "Sitka Text", Georgia, serif; max-width: 68ch; margin: 6px 0; }
+.page > p { max-width: 68ch; }
+.recap { font: 17px/1.6 var(--read); max-width: 66ch; margin: 8px 0; }
 .events { list-style: none; margin: 0 0 0 -12px; padding: 0; }
-.events .row { grid-template-columns: 66px minmax(0, 1fr); }
-.ask { margin: 10px 0 0 -12px; }
-.ask > .hint { padding: 0 12px; }
+.events .row { grid-template-columns: 58px minmax(0, 1fr); }
+.ask { margin: 0 0 0 -12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.ask > .hint { padding: 0 12px 2px; }
 .confirm { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
-.confirm p { margin: 0; font-weight: 600; }
-.confirm button.main { font-weight: 600; padding: 8px 16px; }
-.confirm button.main kbd { font: 11.5px "Segoe UI", sans-serif; opacity: .8; margin-left: 6px; }
-.confirm .ok { color: var(--accent); }
-.talk { display: grid; grid-template-columns: max-content minmax(60px, 380px) max-content; gap: 5px 12px; align-items: center; margin: 8px 0; }
-.talk i { display: block; height: 10px; border-radius: 5px; min-width: 2px; }
+.confirm p { margin: 0; font-weight: 650; }
+.confirm button.main { padding: 7px 16px; }
+.talk { display: grid; grid-template-columns: max-content minmax(60px, 380px) max-content; gap: 6px 14px; align-items: center; margin: 10px 0; }
+.talk i { display: block; height: 11px; min-width: 2px; }
 .talk span:last-child, .talk .n { font-variant-numeric: tabular-nums; }
-.point { margin: 0 0 12px; max-width: 72ch; }
-.point p { margin: 0; font: 16.5px/1.5 "Sitka Text", Georgia, serif; }
-.point p b { font: 620 15px "Segoe UI", sans-serif; }
-.point button.plain { padding: 1px 0; margin-right: 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-mark { background: var(--tint); color: inherit; font-weight: 650; border-radius: 3px; box-shadow: 0 0 0 2px var(--tint); }
-.moment { margin: 0 0 14px -12px; padding: 0 0 4px; border-bottom: 1px solid var(--line); }
-.moment > .plain { margin-left: 6px; }
-.offers { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 10px; }
-.offers button { padding: 3px 10px; font-size: 14px; }
-.tools select { font: inherit; color: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.point { margin: 0 0 14px; max-width: 68ch; }
+.point p { margin: 0; font: 16.5px/1.5 var(--read); }
+.point p b { font: 700 15.5px var(--face); }
+.point button.plain { padding: 1px 0; margin-right: 14px; font-size: 13.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.point button.plain:hover { color: var(--ink); }
+mark { background: var(--mark); color: var(--on-mark); }
+.moment { margin: 0 0 14px -12px; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+.moment > .plain { margin-left: 12px; }
+.offers { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 12px; }
+.offers button { padding: 2px 9px; font-size: 14px; }
 .scroll { overflow-x: auto; }
 .spot { border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.spot th, .spot td { padding: 7px 14px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-.spot th { font-weight: 620; }
+.spot th, .spot td { padding: 7px 16px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.spot thead th { border-color: var(--rule); }
 .spot thead th:last-child { white-space: normal; min-width: 90px; }
 .spot td small { display: block; color: var(--soft); }
-.spot .low { color: var(--doubt); font-weight: 650; }
+.spot .low { background: var(--mark); color: var(--on-mark); padding: 0 3px; }
 .spot button.plain { padding: 0; }
-.score { display: flex; flex-wrap: wrap; gap: 8px 34px; margin: 0; }
+.score { display: flex; flex-wrap: wrap; gap: 8px 34px; margin: 6px 0; }
 .score div { display: grid; }
-.score dt { order: 2; color: var(--soft); font-size: 13.5px; }
-.score dd { margin: 0; font-size: 26px; font-weight: 650; }
-.check-npc { margin: 7px 0; }
+.score dt { order: 2; color: var(--soft); font-size: 14px; }
+.score dd { margin: 0; font-size: 25px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.check-npc { margin: 8px 0; }
 .npc { border-bottom: 1px solid var(--line); }
-.npc summary { cursor: pointer; padding: 10px 4px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-.npc summary b { font-weight: 620; }
-.npc > div { padding: 0 4px 16px; display: grid; gap: 6px; }
-.take { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; margin-left: -12px; }
-.take .row { grid-template-columns: 66px minmax(0, 1fr); }
-.take .words small { display: block; font: 12.5px "Segoe UI", sans-serif; color: var(--soft); }
-.page .hint + .point { margin-top: 10px; }
-.name { padding: 0 !important; color: inherit !important; text-align: left; }
-.settings { max-width: 760px; }
-.settings h3 { margin-top: 34px; }
-.settings textarea, .settings .wide { width: 100%; padding: 8px 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
-.settings .as input { padding: 6px 10px; background: var(--panel); }
+.npc summary { cursor: pointer; padding: 9px 0; display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+.npc summary .plain { padding: 0; }
+.npc > div { padding: 0 0 16px; display: grid; gap: 6px; }
+.take { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; margin-left: -12px; }
+.take .row { grid-template-columns: 58px minmax(0, 1fr); }
+.take .words small { display: block; font: 13px var(--face); color: var(--soft); }
+.page .hint + .point { margin-top: 12px; }
+.name { padding: 0 !important; text-align: left; font-weight: inherit; }
+.settings { max-width: 740px; }
+.settings textarea, .settings .wide { width: 100%; margin: 8px 0; }
 .group { display: grid; gap: 7px; }
 .tick { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .volumes { display: grid; grid-template-columns: max-content minmax(80px, 260px) 80px max-content; gap: 6px 14px; align-items: center; }
-.volumes input { width: 100%; accent-color: var(--accent); }
-.center { max-width: 600px; padding: 40px 28px; display: grid; gap: 18px; }
+.volumes input { width: 100%; }
+input[type=range], input[type=checkbox], progress { accent-color: var(--ink); }
+.center { max-width: 600px; padding: 48px 32px; display: grid; gap: 18px; }
 .center h2, .center p { margin: 0; }
-.quote { font: 21px/1.5 "Sitka Text", Georgia, serif; margin: 0; }
-progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.center h2 { font: 700 25px/1.15 var(--face); }
+.quote { font: 21px/1.5 var(--read); margin: 0; }
+progress { width: 100%; height: 8px; }
 .counts { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--soft); font-size: 14px; }
 
-dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 22px; width: min(460px, 92vw); }
-dialog::backdrop { background: rgb(0 0 0 / .4); }
+.question { display: flex; gap: 8px; max-width: 760px; }
+.question input { flex: 1; min-width: 0; font: 18px/1.4 var(--read); padding: 9px 12px; border-color: var(--ink); }
+.answered { border-top: 1px solid var(--line); padding: 20px 0 6px; margin-top: 24px; }
+.answered h3 { margin: 0 0 4px; }
+.answered .point { margin: 10px 0 0; padding-left: 16px; border-left: 1px solid var(--line); }
+.answered .point p { font-size: 15.5px; }
+.earlier { display: grid; justify-items: start; }
+.steps { list-style: none; margin: 12px 0; padding: 0; max-width: 420px; }
+.steps li { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.steps .working { font-weight: 700; }
+.steps .waiting, .steps li span { color: var(--soft); }
+.draft { width: 100%; max-width: 72ch; min-height: 340px; font: 17px/1.65 var(--read); padding: 16px 20px; resize: vertical; field-sizing: content; display: block; margin: 12px 0; }
+.clash { border-top: 1px solid var(--line); padding: 16px 0 10px; }
+.clash h4 { font: 700 16px var(--face); margin: 0 0 8px; }
+.clash dl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; margin: 0 0 8px; }
+.clash dt { color: var(--soft); font-size: 13.5px; }
+.clash dd { margin: 0; font: 16px/1.5 var(--read); }
+.clash .point { margin: 0 0 4px; }
+
+dialog { border: 1px solid var(--rule); background: var(--bg); color: var(--ink); padding: 24px; width: min(460px, 92vw); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog form { display: grid; gap: 14px; }
-dialog h2 { margin: 0; font-size: 19px; }
+dialog h2 { margin: 0; font: 700 21px var(--face); }
 dialog label { display: grid; gap: 5px; }
-dialog input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); width: 100%; }
+dialog input { width: 100%; }
 .end { display: flex; justify-content: flex-end; gap: 8px; }
 .error { color: var(--bad); margin: 0; }
-#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 8px; z-index: 5; max-width: 90vw; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 16px; z-index: 5; max-width: 90vw; }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  nav { border-right: 0; border-bottom: 1px solid var(--line); max-height: 34vh; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  nav { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0; min-width: 0; }
+  nav h1, nav h2 { display: none; }
+  .places, #sessions, .foot { display: flex; overflow-x: auto; flex: none; padding: 0 12px; }
+  .places button, #sessions button, #settings { width: auto; white-space: nowrap; padding: 5px 9px; flex-wrap: nowrap; }
+  .places button[aria-current], #sessions button[aria-current], #settings[aria-current] { box-shadow: inset 0 -4px var(--mark); }
+  .foot { padding-top: 6px; } .foot .main { margin: 0 6px; }
+  #sessions small { display: none; }
   header { padding-inline: 16px; }
+  .timeline { grid-template-columns: 58px minmax(0, 1fr); }
   #lines { padding-inline: 4px; }
-  .row { grid-template-columns: 58px minmax(0, 1fr); }
+  .row { grid-template-columns: 58px minmax(0, 1fr); gap: 2px 10px; }
   .words { grid-column: 1 / -1; }
+  #lines:not(.some) .same:not(.open) .who { display: none; }
   .fix { padding-left: 12px; }
   .page { padding-inline: 16px; }
+  .time { text-align: left; }
   .events .words, .take .words { grid-column: auto; }
+  .clash dl { grid-template-columns: 1fr; }
 }
+@media (max-height: 620px) { header { position: static; } main { scroll-padding: 20px; } }
 </style>
 </head>
 <body>
 <div class="app">
   <nav aria-label="Main">
     <h1>tablescribe</h1>
-    <button class="main" id="add">Add a recording</button>
-    <button id="hunt">Search everything</button>
-    <button id="table">Overview</button>
-    <button id="people">People</button>
-    <button id="voices" hidden>Character voices</button>
+    <div class="places">
+      <button id="ask">Ask</button>
+      <button id="hunt">Search</button>
+      <button id="table">Overview</button>
+      <button id="people">People</button>
+      <button id="voices" hidden>Character voices</button>
+    </div>
+    <h2 id="listhead">Recordings</h2>
     <ul id="sessions"></ul>
-    <button id="settings">Settings</button>
+    <div class="foot"><button class="main" id="add">Add a recording</button><button id="settings">Settings</button></div>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
@@ -202,7 +254,7 @@ const KEY = "__KEY__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
-const VOICES = "~voices", TABLE = "~table", SEARCH = "~search", PEOPLE = "~people", SETTINGS = "~settings";
+const VOICES = "~voices", TABLE = "~table", SEARCH = "~search", PEOPLE = "~people", SETTINGS = "~settings", ASK = "~ask";
 const one = () => state.words.one.toLowerCase(), many = () => state.words.many.toLowerCase();
 let hunt = {text: "", who: "", name: "", order: "newest", scroll: 0};  // kept, so results are still there on return
 let tab = "lines", brief = null;
@@ -255,13 +307,14 @@ audio.addEventListener("ended", stopSound);
 function about(s) {
   if (s.busy) return s.doing + (s.share === null ? "" : `, ${Math.round(s.share * 100)}%`);
   if (s.error) return "Stopped with a problem";
-  return {done: s.uncertain ? `${s.uncertain} uncertain lines` : "Nothing uncertain",
+  if (s.state === "done" && s.toReview) return "Ready to review";
+  return {done: s.uncertain ? `${s.uncertain} unsure` : "Nothing unsure",
           naming: "Needs names for voices", ready: "Ready to write up", paused: "Not finished"}[s.state];
 }
 function drawList() {
-  for (const [id, name] of [["voices", VOICES], ["table", TABLE], ["hunt", SEARCH], ["people", PEOPLE], ["settings", SETTINGS]])
+  for (const [id, name] of [["voices", VOICES], ["table", TABLE], ["hunt", SEARCH], ["people", PEOPLE], ["settings", SETTINGS], ["ask", ASK]])
     current === name ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
-  $("voices").hidden = !state.words.game; $("table").textContent = state.words.overview;
+  $("voices").hidden = !state.words.game; $("table").textContent = state.words.overview; $("listhead").textContent = state.words.many;
   $("name").placeholder = `${state.words.one} ${1 + Math.max(0, ...state.sessions.map(s => Number(/^s0*(\d+)/.exec(s.id)?.[1] || 0)))}`;
   const keep = document.activeElement?.dataset?.sid;
   $("sessions").replaceChildren(...state.sessions.map(s => {
@@ -272,6 +325,7 @@ function drawList() {
   }));
   if (keep) $("sessions").querySelector(`[data-sid="${CSS.escape(keep)}"]`)?.focus();
 }
+const playMark = () => el("i", {class: "go", "aria-hidden": "true"}, "\u25B6\uFE0E");
 const session = () => state.sessions.find(s => s.id === current);
 let timer;
 async function refresh(data) {
@@ -294,6 +348,7 @@ async function go(sid) {
 /* Redraw only when the kind of screen changes, so polling never disturbs typing. */
 async function show() {
   if (current === VOICES) { if (view !== VOICES) { view = VOICES; drawVoices(await api("characters")); } return; }
+  if (current === ASK) { if (view !== ASK) { const got = await api("asked"); if (current !== ASK) return; view = ASK; drawAsk(got.asked); } return; }
   if (current === SEARCH) { if (view !== SEARCH) { view = SEARCH; await drawSearch(); } return; }
   if (current === SETTINGS) { if (view !== SETTINGS) { const got = await api("settings"); if (current !== SETTINGS) return; view = SETTINGS; drawSettings(got); } return; }
   if (current === PEOPLE) {
@@ -305,24 +360,26 @@ async function show() {
     return;
   }
   if (current === TABLE) {
-    if (!["brief", "spot"].includes(tab)) tab = "brief";
-    const want = `${TABLE}:${tab}:${state.brief.busy}:${state.brief.error}`;
-    if (view !== want) { const got = await api("table"); if (current !== TABLE) return; view = want; drawTable(got); }
+    if (!["brief", "recap", "cont", "spot"].includes(tab) || tab === "cont" && !state.words.game) tab = "brief";
+    const here = tab, job = {recap: state.recap, cont: state.continuity}[tab] || state.brief;
+    const want = `${TABLE}:${tab}:${job.busy}:${job.error}`;
+    if (view !== want) { const got = await api({recap: "recap", cont: "continuity"}[tab] || "table"); if (current !== TABLE || tab !== here) return; view = want; drawTable(got); }
     const bar = $("briefbar"); if (bar) bar.value = state.brief.share;
     return;
   }
   const s = session();
-  const next = !s ? "none" : s.busy && s.kind !== "summary" ? "busy" : s.error && s.state !== "done" ? "error"
+  const next = !s ? "none" : s.busy && !["summary", "wrapup"].includes(s.kind) ? "busy" : s.error && s.state !== "done" ? "error"
     : s.state === "done" ? "script" : s.state;
   if (next === "script") {
-    const want = `script:${s.id}:${tab}${tab === "summary" && s.busy ? ":busy" : ""}`;
+    const want = `script:${s.id}:${tab}${["summary", "review"].includes(tab) && s.busy ? ":busy" : ""}`;
     if (view !== want || !script) {
       const sid = s.id;
       const got = view.startsWith(`script:${sid}:`) && script ? script : await on(sid, "transcript");
-      const about = tab === "summary" ? await on(sid, "summary") : tab === "key" ? await on(sid, "key") : null;
+      const about = tab === "summary" ? await on(sid, "summary") : tab === "key" ? await on(sid, "key")
+        : tab === "review" ? await prepared(s, await on(sid, "review")) : null;
       if (sid !== current) return;
       script = got; brief = about; view = want; drawScript(s);
-    }
+    } else if (tab === "review" && s.busy && s.kind === "wrapup") { brief = await on(s.id, "review"); if (s.id === current && $("steps")) $("steps").replaceWith(drawSteps(brief.steps)); }
     drawNotice(s);
   } else if (next === "naming") {
     if (view !== "naming:" + s.id) { view = "naming:" + s.id; await drawNaming(s); }
@@ -336,16 +393,16 @@ async function pick(name) {
   await show(); main.scrollTop = 0;
 }
 function drawScript(s) {
-  const tabs = el("div", {class: "tabs"}, ...[["lines", "Transcript"], ["summary", "Summary"], ["key", "Accuracy"]].map(([id, name]) =>
+  const tabs = el("div", {class: "tabs"}, ...[["lines", "Transcript"], ["review", "Review"], ["summary", "Summary"], ["key", "Accuracy"]].map(([id, name]) =>
     el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
   if (tab === "key") {
     main.replaceChildren(el("header", {}, el("h2", {}, script.title), tabs, el("div", {class: "notice", id: "notice", hidden: true})),
       el("div", {class: "page", id: "keypage"}));
     drawKey(brief); return;
   }
-  if (tab === "summary") {
+  if (tab === "summary" || tab === "review") {
     main.replaceChildren(el("header", {}, el("h2", {}, script.title), tabs, el("div", {class: "notice", id: "notice", hidden: true})),
-      el("div", {class: "page"}, ...drawSummary(s)));
+      el("div", {class: "page"}, ...(tab === "review" ? drawReview(s) : drawSummary(s))));
     return;
   }
   const search = el("input", {type: "search", placeholder: "Search words or people", "aria-label": "Search this transcript",
@@ -360,23 +417,23 @@ function drawScript(s) {
         state.vault && el("button", {id: "send", onclick: guard(sendNote),
           title: "Saves this transcript as a note in your Obsidian vault. Text only, never the audio."}, "Send to Obsidian"),
         el("button", {onclick: guard(copyText)}, "Copy transcript")),
+      drawTimeline(),
       el("div", {class: "notice", id: "notice", hidden: true})),
     el("div", {id: "lines"}, ...script.lines.map(drawLine)));
-  filter();
+  filter(); paintTimeline();
 }
 /* ---- summary, and the lines worth checking ---- */
 const line = id => script.lines.find(l => l.id === id);
 async function jump(id) { await pick("lines"); open(id); node(id).scrollIntoView({block: "center"}); }
 function drawSummary(s) {
-  const sum = brief.summary, asks = [...brief.story, ...brief.teach];
+  const sum = brief.summary;
   const write = el("button", {class: sum ? "" : "main", disabled: s.busy, onclick: guard(async () => refresh(await on(current, "summarize", {})))},
     s.busy ? "Writing the summary\u2026" : sum ? "Write it again" : "Write a summary");
-  const list = items => items.map(a => el("div", {class: "ask"}, el("p", {class: "hint"}, a.why), drawLine(line(a.line))));
   const minutes = t => t < 60 ? "under a minute" : `${Math.round(t / 60)} min`;
   return [
     el("h3", {}, "What happened"),
     ...(sum ? sum.recap.split(/\n+/).map(t => el("p", {class: "recap"}, t))
-            : [el("p", {}, "No summary yet. Writing one also finds the uncertain lines that matter the most.")]),
+            : [el("p", {}, "No summary yet. Writing one also finds the uncertain lines that matter the most, for the review.")]),
     sum?.corrected ? el("p", {class: "hint"}, `You have checked ${sum.corrected} ${sum.corrected === 1 ? "line" : "lines"} since this was written.`) : "",
     el("div", {class: "acts"}, write, el("span", {class: "hint"}, "Sends the words, never the audio, to Claude.")),
     ...(sum?.events.length ? [el("h3", {}, "Key moments"), el("ul", {class: "events"}, ...sum.events.map(e =>
@@ -387,14 +444,6 @@ function drawSummary(s) {
       el("i", {style: `width:${100 * t.share / Math.max(...brief.talk.map(x => x.share))}%;background:${color(t.who)}`}),
       el("span", {class: "n"}, t.share < 1 ? "under 1%" : `${Math.round(t.share)}%`, el("span", {class: "hint"}, "  " + minutes(t.seconds)))])),
     el("p", {class: "hint"}, `Going by the names shown now. Overall, I expect about ${brief.sure}% of these names to be right.`),
-    ...(brief.story.length ? [el("h3", {}, "Check these first"),
-      el("p", {class: "hint"}, state.words.game ? "The story depends on who said these." : "It matters who said these."), ...list(brief.story)] : []),
-    ...(brief.teach.length ? [el("h3", {}, "Teach me these voices"),
-      el("p", {class: "hint"}, "Lines that sound like one person, from the people I know least. Each one helps every recording."), ...list(brief.teach)] : []),
-    ...(asks.length ? [el("div", {class: "acts", style: "margin-top:22px"},
-      el("button", {id: "recheck", onclick: recheck}, "Use my answers on the rest of this recording"),
-      el("span", {class: "hint"}, "Matches the voices again. Lines you checked stay as they are.")),
-      el("div", {id: "outcome", role: "status"}, ...drawOutcome())] : []),
   ].filter(Boolean);
 }
 function drawOutcome() {
@@ -440,13 +489,15 @@ const node = id => document.querySelector(`[data-line="${id}"]`);
 function drawLine(l) {
   const who = l.who.length ? l.who : ["Unknown voice"];
   const names = el("b"); who.forEach((p, i) => names.append(i ? ", " : "", el("span", {style: `color:${color(p)}`}, p)));
-  const box = el("div", {class: "line" + (l.id === openId ? " open" : ""), "data-line": String(l.id)},
+  const before = tab === "lines" ? script.lines[script.lines.indexOf(l) - 1] : null;
+  const same = before && !l.note && !before.note && before.who.join() === l.who.join() && before.role === l.role && l.start - before.end < 20;
+  const box = el("div", {class: "line" + (l.id === openId ? " open" : "") + (same ? " same" : "") + (l.role === "table talk" ? " aside" : ""), "data-line": String(l.id)},
     el("button", {class: "row", "aria-expanded": String(l.id === openId), onclick: () => l.id === openId ? close() : open(l.id)},
-      el("span", {class: "time"}, "\u25B6\uFE0E " + clock(l.start)),
+      el("span", {class: "time"}, playMark(), clock(l.start)),
       el("span", {class: "who"}, names, l.checked && el("span", {class: "check", title: "Checked by you"}, " \u2713"),
-        l.role && el("small", {}, l.role), l.note && l.note !== "Not sure who" && el("small", {class: "doubt"}, l.note),
+        l.role && !(l.who.length === 1 && l.role === state.characters[l.who[0]]) && el("small", {class: "role"}, l.role), l.note && l.note !== "Not sure who" && el("small", {class: l.note === "From the conversation" ? "" : "doubt"}, l.note),
         l.note === "Not sure who" && el("small", {class: "doubt"}, "Click to listen"),
-        tab === "summary" && l.sure !== null && el("small", {}, `${l.sure}% sure`)),
+        tab === "review" && l.sure !== null && el("small", {}, `${l.sure}% sure`)),
       el("span", {class: "words"}, l.text)));
   if (l.id === openId) box.append(drawFix(l));
   return box;
@@ -475,13 +526,13 @@ function drawFix(l) {
       el("button", {class: "plain", onclick: () => play(l, false, node(l.id))}, "Hear it again"),
       el("button", {class: "plain", onclick: () => play(l, true, node(l.id))}, "Hear more around it"),
       l.undo && el("button", {class: "plain", onclick: guard(() => undo(l))}, "Undo"),
-      !l.checked && el("button", {class: "plain", onclick: nextDoubt}, tab === "summary" ? "Next one to check" : "Next uncertain line")));
+      !l.checked && el("button", {class: "plain", onclick: nextDoubt}, tab === "review" ? "Next question" : "Next uncertain line")));
 }
 function drawConfirm(l) {
   const known = l.who.length === 1 && state.people.includes(l.who[0]) ? l.who[0] : null;
   if (l.checked) return el("div", {class: "confirm"},
     el("p", {class: "ok"}, `\u2713 Saved: ${l.who.join(" and ")}`),
-    el("button", {class: "main", onclick: nextDoubt}, "Next one to check", el("kbd", {}, "N")),
+    el("button", {class: "main", onclick: nextDoubt}, tab === "review" ? "Next question" : "Next one to check", el("kbd", {}, "N")),
     el("span", {class: "hint"}, "Someone else talking too? Click them as well. Click a name again to remove it."));
   if (l.pair.length) return el("div", {class: "confirm"},
     el("p", {}, `I think this is ${l.pair.join(" and ")} together.`),
@@ -546,7 +597,7 @@ async function change(l, what, body, message) {
     drafts.delete(l.id);
     if (sid !== current) return;
     script.lines[script.lines.findIndex(x => x.id === l.id)] = fresh;
-    redraw(l.id); count(); toast(message);
+    redraw(l.id); count(); toast(message); paintTimeline(); if (tab === "review") tally();
     if (openId === l.id) node(l.id).querySelector(".row").focus({preventScroll: true});
     clearTimeout(timer); timer = setTimeout(refresh, 800);
   } catch (e) { toast(e.message); } finally { saving = false; if (waiting.length) toggle(...waiting.shift()); }
@@ -557,7 +608,7 @@ const undo = l => change(l, "undo", {line: l.id}, "Put back as it was");
 const matches = l => (!onlyDoubt || l.uncertain) && (!query || (l.text + " " + l.who.join(" ") + " " + l.role).toLowerCase().includes(query));
 function filter() {
   const keep = new Map([...document.querySelectorAll("[data-line]")].map(n => [Number(n.dataset.line), n]));
-  let shown = 0;
+  let shown = 0; $("lines")?.classList.toggle("some", onlyDoubt || !!query);
   for (const l of script.lines) { const ok = matches(l); keep.get(l.id).hidden = !ok && l.id !== openId; shown += ok; }
   count(shown);
 }
@@ -566,10 +617,10 @@ function count(shown = script.lines.filter(matches).length) {
   $("count").textContent = onlyDoubt || query ? `${shown} of ${script.lines.length} lines` : `${script.lines.length} lines`;
 }
 function nextDoubt() {
-  if (tab === "summary") {
+  if (tab === "review") {
     const ids = [...document.querySelectorAll("[data-line]")].map(n => Number(n.dataset.line));
     const id = ids.slice(ids.indexOf(openId) + 1).find(id => !line(id).checked);
-    return id === undefined ? toast("That was the last one here.") : open(id);
+    return id === undefined ? ($("wrap")?.scrollIntoView({block: "center"}), $("wrap")?.focus()) : open(id);
   }
   const from = script.lines.findIndex(l => l.id === openId);
   const l = script.lines.slice(from + 1).find(l => l.uncertain);
@@ -682,10 +733,11 @@ async function goTo(sid, start) {
   open(l.id); node(l.id).scrollIntoView({block: "center"});
 }
 function drawTable(t) {
-  const tabs = el("div", {class: "tabs"}, ...[["brief", state.words.game ? "Next session" : "Where things stand"], ["spot", state.words.game ? "Spotlight" : "Who talked"]].map(([id, name]) =>
+  const game = state.words.game, draw = {brief: drawBrief, recap: drawRecap, cont: drawContinuity, spot: t => drawSpotlight(t.spotlight)}[tab];
+  const tabs = el("div", {class: "tabs"}, ...[["brief", game ? "Next session" : "Where things stand"], ["recap", game ? "Previously on" : "Recap"], ...(game ? [["cont", "Continuity"]] : []), ["spot", state.words.game ? "Spotlight" : "Who talked"]].map(([id, name]) =>
     el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
   main.replaceChildren(el("header", {}, el("h2", {}, state.words.overview), tabs),
-    el("div", {class: "page"}, ...(tab === "brief" ? drawBrief(t) : drawSpotlight(t.spotlight)).filter(Boolean)));
+    el("div", {class: "page"}, ...draw(t).filter(Boolean)));
 }
 function drawBrief({brief: b, any}) {
   const job = state.brief, parts = state.words.parts, game = state.words.game;
@@ -742,7 +794,7 @@ function drawPerson(p) {
   const most = Math.max(1, ...heard.map(x => x.share));
   const row = d => {
     const r = el("button", {class: "row", title: "Listen", onclick: () => playingRow === r ? stopSound() : play(d, false, r, d.session)},
-      el("span", {class: "time"}, "\u25B6\uFE0E " + clock(d.end - d.start)),
+      el("span", {class: "time"}, playMark(), clock(d.end - d.start)),
       el("span", {class: "words"}, d.text, el("small", {}, [d.sure && `${d.sure}% sure`, d.why && `What points to them: ${d.why}`].filter(Boolean).join(" "))));
     return r; };
   const open = d => el("button", {class: "plain", onclick: guard(() => goTo(d.session, d.start))}, `${d.title}, ${clock(d.start)}`);
@@ -830,6 +882,7 @@ function drawSettings(s) {
     send({set: {host: host.value, players}});
   };
   const names = el("textarea", {rows: 5, "aria-label": "Names to listen for"}); names.value = s.glossary.join(", ");
+  const folders = el("textarea", {rows: 5, "aria-label": "Folders of notes", spellcheck: "false"}); folders.value = s.notes.join("\n");
   const index = el("input", {class: "wide", "aria-label": "Index note", placeholder: "C:\\Vault\\NPC Index.md", autocomplete: "off", value: s.npc_index});
   const slider = p => {
     const say = v => v === 0 ? "as is" : v > 0 ? `${v} louder` : `${-v} quieter`, now = s.volume[p] || 0;
@@ -856,6 +909,8 @@ function drawSettings(s) {
       el("div", {class: "acts"}, el("button", {onclick: () => send({set: {glossary: names.value.split(/[,\n]/).map(x => x.trim()).filter(Boolean)}})}, "Save the names"))),
     ...(game ? section("Index of characters", "A note that lists your NPCs, one [[link]] to a line. I only read it, and it stays on this computer.", index,
       el("div", {class: "acts"}, el("button", {onclick: () => send({set: {npc_index: index.value}})}, "Save"), reset("npc_index"))) : []),
+    ...(game ? section("Notes for the continuity check", "Folders in your vault, one to a line. Notes about anything that came up at the table are sent to Claude, never changed. Left out first: lines tagged #dm-only with everything under them, sections headed as secret or DM only, and whole notes tagged that way. A secret you have not marked would be sent.", folders,
+      el("div", {class: "acts"}, el("button", {onclick: () => send({set: {notes: folders.value.split("\n").map(x => x.trim()).filter(Boolean)}})}, "Save the folders"), reset("notes"))) : []),
     ...section("Backups", `Made every few hours while this page is open. They hold everything but the recordings. ${s.backup.last ? "Last one: " + s.backup.last + "." : "None yet."}`,
       el("p", {}, s.backup.folder), el("div", {class: "acts"}, el("button", {onclick: () => send({backup: true})}, "Back up now"))),
   ].filter(Boolean)));
@@ -907,7 +962,7 @@ async function drawSearch() {
       const box = el("div", {class: "moment"}, ...m.lines.map(l => {
         const names = el("b"); (l.who.length ? l.who : ["Unknown voice"]).forEach((p, i) => names.append(i ? ", " : "", el("span", {style: `color:${color(p)}`}, p)));
         const row = el("button", {class: "row", title: "Listen", onclick: () => playingRow === row ? stopSound() : play(l, false, row, m.session)},
-          el("span", {class: "time"}, "\u25B6\uFE0E " + clock(l.start)),
+          el("span", {class: "time"}, playMark(), clock(l.start)),
           el("span", {class: "who"}, names, l.role && el("small", {}, l.role), l.note && el("small", {class: "doubt"}, l.note)),
           el("span", {class: "words"}, ...marked(l.text, l.marks)));
         return row; }),
@@ -921,7 +976,7 @@ async function drawSearch() {
   box.oninput = () => { hunt.text = box.value; hunt.scroll = 0; clearTimeout(wait); wait = setTimeout(run, 200); };
   who.onchange = () => set({who: who.value});
   order.onchange = () => set({order: order.value});
-  main.replaceChildren(el("header", {}, el("h2", {}, "Search everything"), el("div", {class: "tools"}, box, who, order, info)), list);
+  main.replaceChildren(el("header", {}, el("h2", {}, "Search"), el("div", {class: "tools"}, box, who, order, info)), list);
   box.focus(); await run();
 }
 /* "Karl" becomes "Karl/carl": either will do. */
@@ -930,6 +985,186 @@ function withSpelling(text, {word, for: said}) {
 }
 $("hunt").onclick = () => go(SEARCH);
 
+/* ---- who talked when ---- */
+const LANE = 11;
+function drawTimeline() {
+  const people = state.people.filter(p => script.lines.some(l => l.who.includes(p)));
+  if (!people.length || !script.lines.length) return null;
+  const end = script.lines.at(-1).end, say = el("output", {});
+  const canvas = el("canvas", {id: "timeline", tabIndex: 0, role: "slider", "aria-label": "Place in the recording", "aria-valuemin": "0", "aria-valuemax": String(Math.round(end))});
+  canvas.people = people; canvas.end = end; canvas.say = say;
+  const at = e => { const b = canvas.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * end; };
+  canvas.onclick = e => scrollToTime(at(e));
+  canvas.onmousemove = e => { const t = at(e), l = lineNear(t); say.textContent = `${clock(t)}  ${l.who.join(", ") || "Unknown voice"}: ${l.text.slice(0, 90)}`; };
+  canvas.onmouseleave = () => paintTimeline();
+  canvas.onkeydown = e => {
+    const step = {ArrowRight: 60, ArrowLeft: -60, PageDown: 600, PageUp: -600}[e.key], to = e.key === "Home" ? 0 : e.key === "End" ? end : step && Math.max(0, Math.min(end, (canvas.at || 0) + step));
+    if (to === undefined) return;
+    e.preventDefault(); e.stopPropagation(); scrollToTime(to);
+  };
+  return el("div", {class: "timeline"}, el("ol", {"aria-hidden": "true"}, ...people.map(p => el("li", {style: `color:${color(p)}`}, p))), canvas, say);
+}
+const lineNear = t => script.lines.reduce((a, b) => Math.abs(b.start - t) < Math.abs(a.start - t) ? b : a);
+function scrollToTime(t) {
+  const shown = script.lines.filter(l => node(l.id) && !node(l.id).hidden); if (!shown.length) return;
+  const l = shown.reduce((a, b) => Math.abs(b.start - t) < Math.abs(a.start - t) ? b : a);
+  node(l.id).scrollIntoView({block: "start"}); requestAnimationFrame(() => paintTimeline(l.start));
+}
+function topTime() {
+  const head = main.querySelector("header")?.getBoundingClientRect().bottom || 0;
+  const n = document.elementsFromPoint(main.getBoundingClientRect().left + 120, head + 24).map(x => x.closest?.("[data-line]")).find(Boolean);
+  return n ? line(Number(n.dataset.line))?.start : undefined;
+}
+function paintTimeline(t) {
+  const c = $("timeline"); if (!c || !script) return;
+  t ??= topTime() ?? c.at ?? 0; c.at = t;
+  const w = c.clientWidth, h = c.people.length * LANE, dpr = devicePixelRatio || 1, css = getComputedStyle(document.documentElement);
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + "px"; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.fillStyle = css.getPropertyValue("--line"); c.people.forEach((_, i) => g.fillRect(0, i * LANE + 5, w, 1));
+  c.people.forEach((p, i) => {
+    g.fillStyle = css.getPropertyValue("--p" + state.people.indexOf(p) % 8);
+    for (const l of script.lines) if (l.who.includes(p)) g.fillRect(l.start / c.end * w, i * LANE + 2, Math.max(1, (l.end - l.start) / c.end * w), LANE - 4);
+  });
+  g.fillStyle = css.getPropertyValue("--ink"); g.fillRect(Math.min(w - 2, t / c.end * w), 0, 2, h);
+  c.setAttribute("aria-valuenow", String(Math.round(t))); c.setAttribute("aria-valuetext", clock(t));
+  c.say.textContent = `${clock(t)} of ${clock(c.end)}`;
+}
+let painting = 0;
+const repaint = () => { if (!painting) painting = requestAnimationFrame(() => { painting = 0; paintTimeline(); }); };
+main.addEventListener("scroll", repaint, {passive: true});
+addEventListener("resize", repaint);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
+
+/* ---- the review after a session ---- */
+let preparing = null;  // the recording whose questions come as soon as its summary is there
+async function prepared(s, got) {
+  if (preparing !== s.id || s.busy) return got;
+  preparing = null;
+  return got.summary ? await on(s.id, "review-start", {}) : got;
+}
+const STEP = {waiting: "waiting", working: "writing\u2026", done: "updated", current: "already up to date", failed: "did not work"};
+const drawSteps = steps => el("ul", {class: "steps", id: "steps", role: "status"}, ...steps.map(x => el("li", {class: x.state}, x.name, el("span", {}, STEP[x.state] + (x.why ? `: ${x.why}` : "")))));
+const uses = "Sends the words, never the audio, to Claude, and uses some of your Claude allowance.";
+function tally() {
+  if (!$("tally")) return;
+  const done = brief.items.filter(i => line(i.line)?.checked).length;
+  $("tally").textContent = `${done} of ${brief.items.length} answered`;
+}
+function drawReview(s) {
+  const r = brief, begin = async () => {
+    if (r.summary) { await on(current, "review-start", {}); view = ""; return refresh(); }
+    preparing = current; await refresh(await on(current, "summarize", {}));
+  };
+  if (s.busy && s.kind === "wrapup") return [el("h3", {}, "Bringing everything up to date"), drawSteps(r.steps),
+    el("p", {class: "hint"}, "This takes a few minutes. You can read on or close the page meanwhile."),
+    el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))];
+  if (s.busy) return [el("h3", {}, "Finding the questions that matter"), el("p", {class: "recap"}, "I am reading the transcript first. The questions appear here in a minute or two.")];
+  if (r.finished && !preparing) return [el("h3", {}, "Reviewed"), el("p", {}, `Finished ${r.finished}.`), r.steps.length > 0 && drawSteps(r.steps),
+    el("div", {class: "acts"}, el("button", {onclick: guard(begin)}, "Ask me new questions"),
+      r.steps.some(x => x.state !== "done" && x.state !== "current") && el("button", {class: "main", onclick: guard(wrapUp)}, "Try the rest again")),
+    el("div", {id: "outcome", role: "status"}, ...drawOutcome())];
+  if (!r.made) return [el("h3", {}, "Ten minutes, ten questions"),
+    el("p", {class: "recap"}, `I pick the lines where your answer helps the most: ${state.words.game ? "who said what the story turns on" : "who said what matters"}, then the voices I know least. After that, the summary, ${state.words.game ? "player pages, brief and recap" : "people pages, overview and recap"} are brought up to date in one go.`),
+    el("div", {class: "acts"}, el("button", {class: "main", onclick: guard(begin)}, "Start the review"), !r.summary && el("span", {class: "hint"}, "Writes the summary first. " + uses))];
+  const done = r.items.filter(i => i.done).length;
+  return [el("h3", {}, r.items.length ? "Who is talking?" : "Nothing to ask"),
+    !r.items.length && el("p", {class: "hint"}, "I am sure enough of every line that matters here."),
+    r.items.length > 0 && el("p", {class: "hint"}, el("span", {id: "tally", role: "status"}, `${done} of ${r.items.length} answered`), ". Click a line to hear it, and skip any you cannot tell."),
+    ...r.items.map(i => el("div", {class: "ask"}, el("p", {class: "hint"}, i.why), drawLine(line(i.line)))),
+    el("h3", {}, "Then bring everything up to date"),
+    el("p", {}, `Uses your answers on the rest of this ${one()}, then rewrites what depends on it.`),
+    el("div", {class: "acts"}, el("button", {class: "main", id: "wrap", onclick: guard(wrapUp)}, "Finish the review"), el("span", {class: "hint"}, uses)),
+    el("div", {class: "acts", style: "margin-top:10px"}, el("button", {class: "plain", id: "recheck", onclick: recheck}, "Only use my answers on the rest of this recording")),
+    el("div", {id: "outcome", role: "status"}, ...drawOutcome())].filter(Boolean);
+}
+async function wrapUp() {
+  const b = $("wrap"); if (b) { b.disabled = true; b.textContent = "Matching the voices again\u2026"; }
+  try {
+    const got = await on(current, "review-finish", {});
+    openId = null; script = null; view = ""; await refresh(got);
+    toast(got.changed ? `${got.changed} more ${got.changed === 1 ? "line has" : "lines have"} a new speaker.` : "Your answers are used.");
+  } catch (e) { if (b) { b.disabled = false; b.textContent = "Finish the review"; } throw e; }
+}
+
+/* ---- ask ---- */
+const source = f => el("button", {class: "plain", title: "Go to this line", onclick: guard(() => goTo(f.session, f.start))}, `${f.title || state.sessions.find(s => s.id === f.session)?.title || f.session}, ${clock(f.start)}`);
+let asking = "";
+function drawAsk(all, shown = null) {
+  const game = state.words.game, box = el("input", {type: "text", maxLength: 400, "aria-label": "Your question", autocomplete: "off", placeholder: game ? "Who promised us what?" : "What did we agree on?", value: asking});
+  const send = el("button", {class: "main", type: "submit"}, "Ask"), out = el("div", {"aria-live": "polite"});
+  const answer = d => el("section", {class: "answered"}, el("h3", {}, d.question), el("p", {class: "recap"}, d.answer),
+    ...d.points.map(p => el("div", {class: "point"}, el("p", {}, p.text), ...p.from.map(source))),
+    el("p", {class: "hint", style: "margin-top:12px"}, `Asked ${d.made}. ${d.found ? "From transcripts that have mistakes: check a line before you rely on it." : "I read the passages that fit your words best, not every line. Other words may find it."}`));
+  const form = el("form", {class: "question", onsubmit: guard(async e => {
+    e.preventDefault(); const question = box.value.trim(); if (!question) return;
+    asking = question; send.disabled = true; out.replaceChildren(el("p", {class: "hint", style: "margin-top:20px"}, "Finding the passages that fit, then reading them. About 15 seconds."));
+    try {
+      const got = await api("ask", {question}), now = (await api("asked")).asked; asking = "";
+      if (current === ASK) drawAsk(now, got);
+    } catch (err) { send.disabled = false; out.replaceChildren(el("p", {class: "error", style: "margin-top:20px"}, err.message)); }
+  })}, box, send);
+  const first = shown || null, rest = all.filter(d => d.question !== first?.question);
+  if (first) out.append(answer(first));
+  main.replaceChildren(el("header", {}, el("h2", {}, game ? "Ask your campaign" : "Ask")), el("div", {class: "page"}, form,
+    el("p", {class: "hint", style: "margin-top:8px"}, "Finds the passages on this computer and sends only those to Claude. Every point links to where it was said."), out,
+    ...(rest.length ? [el("h3", {}, "Asked before"), el("div", {class: "earlier"}, ...rest.map(d => el("button", {class: "plain", onclick: () => { drawAsk(all, d); main.scrollTop = 0; }}, d.question)))] : [])));
+  box.focus();
+}
+$("ask").onclick = () => go(ASK);
+
+/* ---- previously on ---- */
+function drawRecap({recap: r}) {
+  const job = state.recap, game = state.words.game;
+  if (job.busy) return [el("p", {}, `Reading the last ${one()}\u2026`), el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))];
+  const write = (name, main) => el("button", {class: main ? "main" : "", onclick: guard(async () => {
+    if (r && !r.approved && r.text !== r.parts.map(p => p.text).join("\n\n") && !confirm("Write a new draft? Your changes to this one are lost.")) return;
+    await refresh(await api("recap", {write: true})); })}, name);
+  const bad = job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error);
+  if (!r) return [el("h3", {}, game ? "Previously on\u2026" : "A recap to share"), el("p", {class: "recap"}, game ? "A short recap to read to your players. It uses only what was said at the table, not your notes, and leaves out what you said outside the game. You read and approve it first." : `A short recap of the last ${one()}. You read and approve it first.`),
+    bad, el("div", {class: "acts"}, write("Write a draft", true), el("span", {class: "hint"}, "Sends the words, never the audio, to Claude."))];
+  const text = el("textarea", {class: "draft", "aria-label": "Recap", spellcheck: "true"}); text.value = r.text;
+  const acts = el("div", {class: "acts"}), info = el("p", {class: "hint", role: "status"});
+  let wait;
+  const buttons = () => {
+    info.textContent = r.approved ? `Approved ${r.approved}. Changing a word takes that back.` : "A draft. Read it, change what you like, then approve it to copy it.";
+    acts.replaceChildren(...[r.approved ? el("button", {class: "main", onclick: guard(async () => { await navigator.clipboard.writeText(text.value); toast("Copied."); })}, "Copy for the players")
+      : el("button", {class: "main", onclick: guard(async () => { clearTimeout(wait); r = (await api("recap", {text: text.value, approve: true})).recap; buttons(); })}, "Approve"), write("Write a new draft")]);
+  };
+  const save = guard(async () => { clearTimeout(wait); wait = null; if (text.value.trim()) await api("recap", {text: text.value, approve: false}); });
+  text.oninput = () => { if (r.approved) { r.approved = null; buttons(); } r.text = text.value; clearTimeout(wait); wait = setTimeout(save, 500); };
+  text.onblur = () => { if (wait) save(); };
+  buttons();
+  return [el("h3", {}, `After ${r.title}`), r.outdated && el("p", {}, `There is a newer ${one()} since this was written.`), bad, info, text, acts,
+    ...(r.check.length ? [el("h3", {}, "Does everyone know this?"), el("p", {class: "hint"}, "In the draft, but perhaps only some of the characters saw it."), ...r.check.map(c => el("div", {class: "point"}, el("p", {}, c.text), ...c.from.map(source)))] : []),
+    el("h3", {}, "Where the draft comes from"), ...r.parts.map(p => el("div", {class: "point"}, el("p", {class: "hint"}, p.text.length > 90 ? p.text.slice(0, 90).replace(/\s\S*$/, "") + "\u2026" : p.text), ...p.from.map(source))),
+    ...(r.before && !r.approved ? [el("h3", {}, "The last one you approved"), el("p", {class: "hint"}, r.before.title), ...r.before.text.split(/\n+/).map(x => el("p", {class: "recap"}, x))] : [])];
+}
+
+/* ---- continuity ---- */
+function drawContinuity(c) {
+  const job = state.continuity;
+  const intro = el("p", {class: "recap"}, "Compares your world notes with what was said at the table, and shows where both cannot be true. It never changes a note.");
+  if (job.busy) return [el("h3", {}, "Comparing your notes\u2026"), el("p", {class: "hint"}, "A few minutes the first time. After that, only notes and talk that changed."), el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))];
+  if (!c.folders.length) return [el("h3", {}, "Notes against the table"), intro, el("div", {class: "acts"}, el("button", {class: "main", onclick: () => go(SETTINGS)}, "Choose the folders in Settings"))];
+  const settle = (f, box) => guard(async () => {
+    await api("continuity", {key: f.key});
+    box.replaceChildren(el("p", {class: "hint"}, `${f.name}: not a conflict. `, el("button", {class: "plain", onclick: guard(async () => { await api("continuity", {key: f.key, undo: true}); box.replaceWith(clash(f)); })}, "Undo")));
+  })();
+  const clash = f => { const box = el("section", {class: "clash"}); box.append(el("h4", {}, f.name),
+    el("dl", {}, el("div", {}, el("dt", {}, "Your note"), el("dd", {}, `\u201C${f.quote}\u201D`)), el("div", {}, el("dt", {}, "At the table"), el("dd", {}, f.said))),
+    el("p", {class: "hint"}, f.why), el("div", {class: "point"}, ...f.from.map(source)),
+    el("button", {class: "plain", onclick: () => settle(f, box)}, "Not a conflict")); return box; };
+  const clear = c.found.filter(f => f.sure === "clear"), maybe = c.found.filter(f => f.sure !== "clear");
+  return [el("h3", {}, "Notes against the table"), intro, job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
+    el("div", {class: "acts"}, el("button", {class: c.made ? "" : "main", onclick: guard(async () => refresh(await api("continuity", {check: true})))}, c.made ? "Check again" : "Check my notes"),
+      el("span", {class: "hint"}, "Sends those notes to Claude, without what you marked #dm-only or secret.")),
+    c.made && el("p", {class: "hint", style: "margin-top:10px"}, `Checked ${c.made}: ${c.compared} notes about things that came up.` + (c.failed ? " Some could not be checked. Check again to finish." : "") + (c.settled ? ` ${c.settled} marked as no conflict.` : "")),
+    ...(clear.length ? [el("h3", {}, "Cannot both be true"), ...clear.map(clash)] : []), ...(maybe.length ? [el("h3", {}, "Worth a look"), ...maybe.map(clash)] : []),
+    c.made && !c.found.length && el("p", {}, "No conflicts found.")];
+}
+
+
 /* ---- character voices ---- */
 function drawVoices({characters: all, index}, openName = null) {
   let find = "";
@@ -937,7 +1172,7 @@ function drawVoices({characters: all, index}, openName = null) {
   const note = (body, name) => guard(async () => drawVoices(await api("characters", body), name))();
   const take = (c, k) => { const row = el("div", {class: "take"},
     el("button", {class: "row", onclick: () => play(k, false, row, k.session)},
-      el("span", {class: "time"}, "\u25B6\uFE0E " + clock(k.end - k.start)),
+      el("span", {class: "time"}, playMark(), clock(k.end - k.start)),
       el("span", {class: "words"}, k.text, el("small", {}, `${k.title}, ${clock(k.start)}`))),
     el("button", {class: "plain", "aria-pressed": String(k.pinned), onclick: () => note({pin: [k.session, k.start]}, c.name)}, k.pinned ? "Unpin" : "Pin"));
     return row; };

@@ -632,3 +632,44 @@ def test_a_clip_is_played_at_the_persons_volume(app):
     assert abs(level() - 0.05) < 0.001
     app.change_settings({"set": {"volume": {"Robin": 6}}})
     assert abs(level() - 0.1) < 0.002 and path.read_bytes() == was
+
+
+def talk(web, method, path, body=None):
+    status, out = web(method, path, body, web.key if method == "POST" else None)
+    return status, json.loads(out)
+
+
+def test_a_review_asks_uses_the_answers_and_updates_everything(app, web, monkeypatch):
+    monkeypatch.setattr(app.jobs, "_command", lambda args: [sys.executable, "-c", "pass"])
+    sid = app.state()["sessions"][0]["id"]
+    assert talk(web, "POST", f"/api/sessions/{sid}/review-finish", {})[0] == 400  # not started
+    segs = app.transcript(sid)["lines"]
+    monkeypatch.setattr(app, "summary", lambda s: {"story": [
+        {"line": x["id"], "start": x["start"], "words": x["text"], "who": x["who"], "done": False, "why": "?"} for x in segs[:2]], "teach": []})
+    status, got = talk(web, "POST", f"/api/sessions/{sid}/review-start", {})
+    assert status == 200 and [i["line"] for i in got["items"]] == [x["id"] for x in segs[:2]]
+    app.answer(sid, {"line": segs[0]["id"], "names": ["Dana"], "text": ""})
+    assert [i["done"] for i in app.review(sid)["items"]] == [True, False]
+    monkeypatch.setattr(app, "recheck", lambda s, b: {"changed": [1]})
+    status, got = talk(web, "POST", f"/api/sessions/{sid}/review-finish", {})
+    assert status == 200 and got["changed"] == 1 and app.review(sid)["finished"]
+    wait(app)
+
+
+def test_ask_recap_and_continuity_over_the_web(app, web):
+    app.runner = lambda: lambda prompt: '{"words": [], "found": false, "answer": "Not said."}'
+    word = next(w for x in app.transcript(app.state()["sessions"][0]["id"])["lines"] for w in x["text"].split() if len(w) > 4)
+    status, got = talk(web, "POST", "/api/ask", {"question": f"What about {word}?"})
+    assert status == 200 and got["answer"] == "Not said." and talk(web, "GET", "/api/asked")[1]["asked"][0]["question"].endswith(f"{word}?")
+    for path, body in (("ask", {"question": ""}), ("ask", {"question": 5}), ("recap", {"text": "Hi."}),
+                       ("continuity", {"check": True}), ("continuity", {"key": "x"})):
+        assert talk(web, "POST", "/api/" + path, body)[0] == 400, path
+    assert talk(web, "GET", "/api/recap")[1] == {"recap": None}
+    assert talk(web, "GET", "/api/continuity")[1]["found"] == []
+
+
+def test_only_real_folders_of_notes_are_kept(app, tmp_path):
+    (tmp_path / "notes").mkdir()
+    assert app.change_settings({"set": {"notes": [str(tmp_path / "notes"), " "]}})["notes"] == [str(tmp_path / "notes")]
+    with pytest.raises(Problem):
+        app.change_settings({"set": {"notes": [str(tmp_path / "gone")]}})

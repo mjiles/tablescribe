@@ -43,10 +43,12 @@ Why matching per segment instead of trusting the model's speaker groups: see [do
 ## Privacy
 
 - Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
-- The only thing that leaves the machine is transcript text, sent to Claude Code: for who is talking, the roles, the shared-line check, a summary, the overview and a write-up of a person. Skip it by not installing Claude Code.
+- What leaves the machine is transcript text, sent to Claude Code: for who is talking, the roles, the shared-line check, a summary, the overview, a write-up of a person, a recap, and the passages that fit a question you ask. The continuity check, if you set it up, also sends notes (see below). Skip it by not installing Claude Code.
 - The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
 - Models are downloaded from Hugging Face, once.
 - Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.
+
+- The continuity check is the only part that sends your own notes, and only from folders you choose. Left out on this computer first: lines tagged `#dm-only` with everything under them, sections headed as secret, comments, and whole notes tagged that way. A secret you have not marked would be sent. Notes about things nobody mentioned are not sent, and no note is ever changed.
 
 ## Setup
 
@@ -100,6 +102,10 @@ tablescribe search "old library"                # find words in every session; K
 tablescribe spotlight                           # who talked how much in each session, and who has been quiet lately
 tablescribe person Robin                        # what one person did and how they take part (text only, to Claude; --all reads every session)
 tablescribe brief                               # where things stand, from every session (text only, to Claude)
+tablescribe ask "What did Karl promise us?"     # an answer with the lines it rests on (sends the passages that fit to Claude)
+tablescribe recap                               # draft a recap of the last session to share (text only, to Claude)
+tablescribe continuity                          # where your notes and what was said cannot both be true (see Privacy)
+tablescribe wrapup s04                          # after a review: update the summary, people pages, brief and recap
 tablescribe backup --to E:/backups              # zip up names, answers and transcripts, not the recordings
 tablescribe send s04                            # save the transcript as a note in your Obsidian vault (text only)
 tablescribe batch path/to/recordings            # every recording in date order, past failures (--pattern "*.m4a" is the default)

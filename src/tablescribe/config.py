@@ -18,6 +18,7 @@ class TableConfig:
     part_order: list[str] = field(default_factory=list)  # recordings of one session, first to last
     kind: str = "conversation"
     npc_index: str | None = None  # a note listing the game's characters
+    notes: list[str] = field(default_factory=list)  # folders of notes the continuity check may send
     naming: str = "normal"   # how sure to be before naming someone; see settings.NAMING
     sharing: str = "normal"  # how readily a line counts as several people; see settings.SHARING
     even: bool = True        # play everyone back about equally loud
@@ -53,6 +54,7 @@ def load_table_config(path: Path) -> TableConfig:
         transcripts=vault.get("transcripts"),
         part_order=list(vault.get("part_order", [])),
         npc_index=vault.get("npc_index"),
+        notes=list(vault.get("notes", [])),
     )
 
 

@@ -16,7 +16,7 @@ NAMING = {"careful": (0.40, 0.08), "normal": (0.30, 0.05), "eager": (0.22, 0.03)
 WORDS = {"careful": (75, 90, 60), "normal": (60, 80, 40), "eager": (50, 70, 35)}
 SHARING = {"less": (0.85, 0.50), "normal": (0.70, 0.30), "more": (0.50, 0.15)}
 MAX_VOLUME = 12.0  # dB either way
-KEYS = ("kind", "host", "players", "naming", "sharing", "even", "volume", "npc_index", "glossary")
+KEYS = ("kind", "host", "players", "naming", "sharing", "even", "volume", "npc_index", "notes", "glossary")
 
 
 class BadSetting(ValueError):
@@ -88,6 +88,12 @@ def clean(key: str, v):
         if any(not isinstance(n, str) or len(n) > 80 for n in v):
             raise BadSetting("Keep each name short.")
         return list(dict.fromkeys(n for n in (" ".join(n.split()) for n in v) if n))
+    if key == "notes" and isinstance(v, list) and all(isinstance(n, str) for n in v):
+        v = list(dict.fromkeys(n for n in (n.strip().strip('"') for n in v) if n))
+        for n in v:
+            if not Path(n).is_dir():
+                raise BadSetting(f"There is no folder at {n}")
+        return v
     if key == "npc_index" and isinstance(v, str):
         v = v.strip().strip('"')
         if v and not Path(v).is_file():
