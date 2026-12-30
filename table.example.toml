@@ -16,4 +16,5 @@ glossary = ["Varnholt", "Ashenvale"]  # names and unusual words to listen for
 # transcripts = 'C:\Vault\Transcripts'
 # npc_index = 'C:\Vault\Index.md'
 # notes = ['C:\Vault\Characters']  # folders the continuity check may send to Claude, without what is tagged #dm-only
+# reputation = 'C:\Vault\Reputation.md'  # each character's standing with each faction; made when first needed
 # part_order = ["s11-extra-b", "s11-extra-a", "s11"]

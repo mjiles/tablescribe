@@ -16,7 +16,8 @@ NAMING = {"careful": (0.40, 0.08), "normal": (0.30, 0.05), "eager": (0.22, 0.03)
 WORDS = {"careful": (75, 90, 60), "normal": (60, 80, 40), "eager": (50, 70, 35)}
 SHARING = {"less": (0.85, 0.50), "normal": (0.70, 0.30), "more": (0.50, 0.15)}
 MAX_VOLUME = 12.0  # dB either way
-KEYS = ("kind", "host", "players", "naming", "sharing", "even", "volume", "npc_index", "notes", "glossary")
+KEYS = ("kind", "host", "players", "naming", "sharing", "even", "volume", "npc_index", "notes", "glossary",
+        "reputation")
 
 
 class BadSetting(ValueError):
@@ -99,11 +100,21 @@ def clean(key: str, v):
         if v and not Path(v).is_file():
             raise BadSetting("There is no note at that place.")
         return v or None
+    if key == "reputation" and isinstance(v, str):
+        v = v.strip().strip('"')
+        if v and Path(v).suffix.lower() != ".md":
+            raise BadSetting("Give the whole place of the note, ending in .md.")
+        if v and not Path(v).parent.is_dir():
+            raise BadSetting(f"There is no folder at {Path(v).parent}")
+        return v or None
     raise BadSetting("That is not a setting I know.")
 
 
 def choose(data: Path, table: Path, key: str, value) -> None:
     value = clean(key, value)
+    if key == "reputation" and value and any(
+            Path(value).resolve().is_relative_to(Path(n).resolve()) for n in load_config(data, table).notes):
+        raise BadSetting("Keep this note outside the folders the continuity check reads.")
     if key == "glossary" and Path(table).exists():
         return save_glossary(table, value)
     _save(data, {**load_choices(data), key: value})
