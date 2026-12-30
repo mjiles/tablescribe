@@ -32,6 +32,7 @@ Not in the page: glossary import and batch runs. Those stay commands.
 - **Review** asks up to ten questions: who said the lines the story turns on, then the voices known least. The questions are fixed when it starts. Finishing uses the answers on the rest of the recording, fills in roles that are missing, then updates the summary, the page of everyone who was there, the brief and the recap. One part failing does not stop the others.
 - **Ask** answers a question from every recording. Passages are found on this computer and only those are sent. A claim that names no real line is dropped, and "I could not find that" is an answer.
 - **Previously on** drafts a recap for the players from the last session only, without what the host said outside the game. It can be copied only once the host has approved those exact words.
+- **Reputation** (games) keeps each character's standing with each faction, from -10 to +10, in one note in the vault. It suggests changes from what was said, each with a reason and its line. Nothing counts until the host accepts it, and a deed the faction has not heard of waits until it is found out. Every change is its own bullet, so the note can be audited. Changes made in Obsidian win.
 - **Continuity** puts a note's words next to what was said where both cannot be true. Settled ones stay away.
 
 ## Look

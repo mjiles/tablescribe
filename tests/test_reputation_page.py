@@ -2,6 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -144,7 +145,7 @@ def app(rep, tmp_path):
 @pytest.fixture
 def web(app):
     server = make_server(app, 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     root = f"http://127.0.0.1:{server.server_address[1]}"
     page = urllib.request.urlopen(root + "/").read().decode()
     secret = page.split('const KEY = "')[1].split('"')[0]
@@ -202,3 +203,9 @@ def test_it_is_for_games_and_needs_a_place(app, web):
     assert web()[1] == {"ready": False} and web({"undo": True})[0] == 400
     app.cfg.kind = "meeting"
     assert web()[0] == 400
+
+
+def test_the_page_has_the_tab_and_the_setting(app, web):
+    page = (Path(R.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    assert "function drawReputation(" in page and '["rep", "Reputation"]' in page
+    assert app.settings()["reputation"] == app.cfg.reputation and app.state()["reputation"] == {"busy": False, "error": ""}

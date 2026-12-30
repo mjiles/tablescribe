@@ -128,6 +128,16 @@ mark { background: var(--mark); color: var(--on-mark); }
 .offers { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 12px; }
 .offers button { padding: 2px 9px; font-size: 14px; }
 .scroll { overflow-x: auto; }
+.rep > .as { margin-bottom: 14px; }
+.rep .undo { margin: 0 0 14px; } .rep .undo .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.deed, .change { border-top: 1px solid var(--line); padding: 12px 0 14px; display: grid; gap: 8px; max-width: 72ch; }
+.deed h4, .change h4 { margin: 0; font: 700 15.5px var(--face); } .deed h4 small { font-weight: 400; color: var(--soft); }
+.deed textarea, .change textarea { width: 100%; font: 16px/1.5 var(--read); resize: vertical; }
+.rep input.points { width: 64px; font-variant-numeric: tabular-nums; } .rep select { border: 1px solid var(--soft); background: var(--bg); padding: 6px 9px; }
+.field { display: grid; gap: 3px; } .field > span { color: var(--soft); font-size: 14px; } .field > :is(input, select) { justify-self: start; }
+.standings { border-collapse: collapse; } .standings :is(th, td) { text-align: left; padding: 3px 18px 3px 0; border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 400; }
+.standings thead th { color: var(--soft); font-size: 14px; } .standings tbody th { font-weight: 650; }
+.standings button[aria-pressed=true] { background: var(--mark); color: var(--on-mark); }
 .spot { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .spot th, .spot td { padding: 7px 16px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
 .spot thead th { border-color: var(--rule); }
@@ -362,10 +372,10 @@ async function show() {
     return;
   }
   if (current === TABLE) {
-    if (!["brief", "recap", "cont", "spot"].includes(tab) || tab === "cont" && !state.words.game) tab = "brief";
-    const here = tab, job = {recap: state.recap, cont: state.continuity}[tab] || state.brief;
+    if (!["brief", "recap", "cont", "rep", "spot"].includes(tab) || ["cont", "rep"].includes(tab) && !state.words.game) tab = "brief";
+    const here = tab, job = {recap: state.recap, cont: state.continuity, rep: state.reputation}[tab] || state.brief;
     const want = `${TABLE}:${tab}:${job.busy}:${job.error}`;
-    if (view !== want) { const got = await api({recap: "recap", cont: "continuity"}[tab] || "table"); if (current !== TABLE || tab !== here) return; view = want; drawTable(got); }
+    if (view !== want) { const got = await api({recap: "recap", cont: "continuity", rep: "reputation"}[tab] || "table"); if (current !== TABLE || tab !== here) return; view = want; drawTable(got); }
     const bar = $("briefbar"); if (bar) bar.value = state.brief.share;
     return;
   }
@@ -735,8 +745,8 @@ async function goTo(sid, start) {
   open(l.id); node(l.id).scrollIntoView({block: "center"});
 }
 function drawTable(t) {
-  const game = state.words.game, draw = {brief: drawBrief, recap: drawRecap, cont: drawContinuity, spot: t => drawSpotlight(t.spotlight)}[tab];
-  const tabs = el("div", {class: "tabs"}, ...[["brief", game ? "Next session" : "Where things stand"], ["recap", game ? "Previously on" : "Recap"], ...(game ? [["cont", "Continuity"]] : []), ["spot", state.words.game ? "Spotlight" : "Who talked"]].map(([id, name]) =>
+  const game = state.words.game, draw = {brief: drawBrief, recap: drawRecap, cont: drawContinuity, rep: drawReputation, spot: t => drawSpotlight(t.spotlight)}[tab];
+  const tabs = el("div", {class: "tabs"}, ...[["brief", game ? "Next session" : "Where things stand"], ["recap", game ? "Previously on" : "Recap"], ...(game ? [["cont", "Continuity"], ["rep", "Reputation"]] : []), ["spot", state.words.game ? "Spotlight" : "Who talked"]].map(([id, name]) =>
     el("button", {"aria-pressed": String(tab === id), onclick: guard(() => pick(id))}, name)));
   main.replaceChildren(el("header", {}, el("h2", {}, state.words.overview), tabs),
     el("div", {class: "page"}, ...draw(t).filter(Boolean)));
@@ -886,6 +896,7 @@ function drawSettings(s) {
   const names = el("textarea", {rows: 5, "aria-label": "Names to listen for"}); names.value = s.glossary.join(", ");
   const folders = el("textarea", {rows: 5, "aria-label": "Folders of notes", spellcheck: "false"}); folders.value = s.notes.join("\n");
   const index = el("input", {class: "wide", "aria-label": "Index note", placeholder: "C:\\Vault\\NPC Index.md", autocomplete: "off", value: s.npc_index});
+  const standing = el("input", {class: "wide", "aria-label": "Reputation note", placeholder: "C:\\Vault\\Reputation.md", autocomplete: "off", value: s.reputation});
   const slider = p => {
     const say = v => v === 0 ? "as is" : v > 0 ? `${v} louder` : `${-v} quieter`, now = s.volume[p] || 0;
     const out = el("span", {class: "hint"}, say(now));
@@ -913,6 +924,8 @@ function drawSettings(s) {
       el("div", {class: "acts"}, el("button", {onclick: () => send({set: {npc_index: index.value}})}, "Save"), reset("npc_index"))) : []),
     ...(game ? section("Notes for the continuity check", "Folders in your vault, one to a line. Notes about anything that came up at the table are sent to Claude, never changed. Left out first: lines tagged #dm-only with everything under them, sections headed as secret or DM only, and whole notes tagged that way. A secret you have not marked would be sent.", folders,
       el("div", {class: "acts"}, el("button", {onclick: () => send({set: {notes: folders.value.split("\n").map(x => x.trim()).filter(Boolean)}})}, "Save the folders"), reset("notes"))) : []),
+    ...(game ? section("Reputation note", "Where I keep each character\u2019s standing with each faction. I make the note when it is first needed, and copy it before every change. Factions and NPCs come from the folders above.", standing,
+      el("div", {class: "acts"}, el("button", {onclick: () => send({set: {reputation: standing.value}})}, "Save"), reset("reputation"))) : []),
     ...section("Backups", `Made every few hours while this page is open. They hold everything but the recordings. ${s.backup.last ? "Last one: " + s.backup.last + "." : "None yet."}`,
       el("p", {}, s.backup.folder), el("div", {class: "acts"}, el("button", {onclick: () => send({backup: true})}, "Back up now"))),
   ].filter(Boolean)));
@@ -1166,6 +1179,134 @@ function drawContinuity(c) {
     c.made && !c.found.length && el("p", {}, "No conflicts found.")];
 }
 
+
+/* ---- reputation ---- */
+let repPart = "open", repCell = null, repForm = null;
+const repDrafts = new Map(), memberDrafts = new Map();
+const signed = n => n > 0 ? "+" + n : String(n);
+const standingOf = n => n <= -7 ? "Hostile" : n <= -3 ? "Wary" : n <= 2 ? "Neutral" : n <= 6 ? "Liked" : "Trusted";
+const held = (n, points) => points.reduce((a, b) => Math.max(-10, Math.min(10, a + b)), n);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const wholeNumber = box => { if (!/^[+-]?\d+$/.test(box.value.trim())) throw new Error("Give the points as a whole number, like -2."); return Number(box.value); };
+const pointsBox = (value, more = {}) => el("input", {class: "points", inputmode: "text", autocomplete: "off", "aria-label": "Points", value: signed(value), ...more});
+const tick = (text, checked, onchange) => el("label", {class: "tick"}, el("input", {type: "checkbox", checked, onchange: e => onchange(e.target.checked)}), text);
+function drawReputation(r) {
+  const job = state.reputation, page = el("div", {class: "rep"});
+  if (!r.ready) return [el("h3", {}, "How factions see each character"), el("p", {class: "recap"}, "One note in your vault keeps each character\u2019s standing with each faction, with a reason for every change. I suggest changes from what was said, and you decide."),
+    el("div", {class: "acts"}, el("button", {class: "main", onclick: () => go(SETTINGS)}, "Choose the note in Settings"))];
+  if (job.busy) return [el("h3", {}, "Reading what happened\u2026"), el("p", {class: "hint"}, "A few minutes if there are many recordings. What is already read is kept."),
+    el("div", {class: "acts"}, el("button", {onclick: guard(async () => refresh(await api("stop", {})))}, "Stop"))];
+  const send = async (body, message) => { const top = main.scrollTop; r = await api("reputation", body); draw(); main.scrollTop = top; if (message) toast(message); };
+  const shortOf = name => r.characters.find(c => c.name === name)?.short || name;
+
+  const suggestion = d => {
+    const now = repDrafts.get(d.key) || {points: signed(d.points), known: d.known, text: d.text};
+    const keep = () => { repDrafts.set(d.key, now); tell(); };
+    const after = el("p", {class: "hint", role: "status"});
+    const tell = () => {
+      const n = Number(now.points), from = held(d.prior, d.later);
+      const to = now.known ? held(d.prior, [n, ...d.later]) : from;
+      after.textContent = d.total_after === null ? "This faction has a line in the note that cannot be read. Fix it first." : !/^[+-]?\d+$/.test(now.points.trim()) ? "Give the points as a whole number." :
+        now.known ? `${signed(from)} ${standingOf(from)} \u2192 ${signed(to)} ${standingOf(to)}` : `Stays ${signed(from)} ${standingOf(from)} until they find out`;
+    };
+    const points = pointsBox(d.points, {oninput: e => { now.points = e.target.value; keep(); }}); points.value = now.points;
+    const why = el("textarea", {rows: 2, "aria-label": "Why", spellcheck: "true", oninput: e => { now.text = e.target.value; keep(); }}); why.value = now.text;
+    tell();
+    const decide = (body, message) => guard(async () => {
+      const i = r.open.findIndex(x => x.key === d.key);
+      await send(body(), message); repDrafts.delete(d.key);
+      (main.querySelectorAll(".deed .main")[Math.min(i, r.open.length - 1)] || main.querySelector(".rep button"))?.focus();
+    });
+    return el("section", {class: "deed"}, el("h4", {}, `${shortOf(d.character)} \u00B7 ${d.faction}`),
+      el("div", {class: "acts"}, points, tick("They know", now.known, v => { now.known = v; keep(); }), after), why,
+      el("div", {class: "acts"}, el("button", {class: "main", disabled: d.total_after === null, onclick: decide(() => ({accept: d.key, points: wholeNumber(points), text: now.text, known: now.known}), "Added to the note.")}, "Accept"),
+        el("button", {onclick: decide(() => ({reject: d.key}), "Rejected.")}, "Reject"),
+        el("button", {class: "plain", onclick: () => play({start: Math.max(0, d.start - 3), end: d.end + 3}, false, null, d.session)}, "Hear it"), source(d)));
+  };
+  const toDecide = () => {
+    const groups = Map.groupBy ? [...Map.groupBy(r.open, d => d.title)] : [...new Set(r.open.map(d => d.title))].map(t => [t, r.open.filter(d => d.title === t)]);
+    const left = r.recordings - r.read;
+    return [...groups.flatMap(([title, ds]) => [el("h3", {}, title), ...ds.map(suggestion)]),
+      !r.open.length && el("p", {}, r.read ? "Nothing to decide." : "No recording has been read for this yet."),
+      el("div", {class: "acts", style: "margin-top:20px"}, el("button", {class: r.open.length ? "" : "main", onclick: guard(async () => refresh(await api("reputation", {suggest: true})))}, left ? `Read ${plural(left, "recording")}` : "Look for changed recordings"), el("span", {class: "hint"}, uses))];
+  };
+
+  const form = (title, fields, submit, name) => {
+    const box = el("form", {class: "change", onsubmit: guard(async e => { e.preventDefault(); await submit(); })}, el("h4", {}, title), ...fields,
+      el("div", {class: "acts"}, el("button", {class: "main", type: "submit"}, name), el("button", {type: "button", onclick: () => { repForm = null; draw(); }}, "Cancel")));
+    return box;
+  };
+  const sessionBox = () => el("input", {class: "points", inputmode: "numeric", autocomplete: "off", "aria-label": "Session", value: String(r.last_session || "")});
+  const sessionOf = box => { if (!/^\d+$/.test(box.value.trim())) throw new Error("Give the number of the session."); return Number(box.value); };
+  const label = (text, box) => el("label", {class: "field"}, el("span", {}, text), box);
+  const foundForm = (faction, who, d) => {
+    const session = sessionBox(), points = pointsBox(d.points), why = el("textarea", {rows: 2, "aria-label": "Why"}); why.value = `Found out: ${d.text}`;
+    return form(`${faction} found out`, [label("Session", session), label("Points", points), label("What happened, and why they care", why)], async () => {
+      const body = {faction, character: who, line: d.line, session: sessionOf(session), points: wholeNumber(points), text: why.value};
+      await send({found: body}, "It counts from now on."); repForm = null; draw();
+    }, "They know now");
+  };
+  const addForm = () => {
+    const [f0, c0] = repCell || [r.factions[0] || "", r.characters[0]?.name];
+    const faction = el("input", {list: "repfactions", "aria-label": "Faction", autocomplete: "off", value: f0});
+    const who = el("select", {"aria-label": "Character"}, ...r.characters.map(c => el("option", {value: c.name, selected: c.name === c0}, c.short)));
+    const session = sessionBox(), points = pointsBox(1), why = el("textarea", {rows: 2, "aria-label": "Why"});
+    let known = true;
+    return form("Add a change", [el("datalist", {id: "repfactions"}, ...r.factions.map(f => el("option", {value: f}))), label("Faction", faction), label("Character", who), label("Session", session), label("Points", points), tick("They know", true, v => known = v), label("What happened, and why they care", why)], async () => {
+      const body = {faction: faction.value, character: who.value, session: sessionOf(session), points: wholeNumber(points), text: why.value, known};
+      await send({add: body}, "Added to the note."); repCell = [r.factions.find(f => f.toLowerCase() === body.faction.trim().toLowerCase()) || body.faction, body.character]; repForm = null; draw();
+    }, "Add it");
+  };
+  const cellOf = ([faction, who]) => r.table[faction]?.[who], unsure = faction => r.broken.some(b => b.faction === faction);
+  const history = () => {
+    const [faction, who] = repCell, cell = cellOf(repCell);
+    return [el("h3", {id: "rephistory", tabindex: "-1"}, `${shortOf(who)} \u00B7 ${faction}`), el("p", {class: "hint"}, unsure(faction) ? "The total is not known until the line above is fixed." : cell ? `${signed(cell.total)} ${cell.standing}` : "0 Neutral. Nothing has happened yet."),
+      ...(cell?.deeds || []).map(d => el("div", {class: "point"}, el("p", {}, el("b", {}, `${d.session === null ? "" : `Session ${d.session}, `}${signed(d.points)} `), d.text || "No reason given."),
+        !d.known && el("p", {class: "hint"}, "Not known yet, so it does not count."), d.from && source(d.from),
+        !d.known && el("button", {class: "plain", onclick: () => { repForm = {what: "found", args: [faction, who, d]}; draw(); }}, "Found out")))];
+  };
+  const standings = () => [
+    r.factions.length ? el("div", {class: "scroll"}, el("table", {class: "standings"}, el("thead", {}, el("tr", {}, el("th", {scope: "col"}, "Faction"), ...r.characters.map(c => el("th", {scope: "col"}, c.short)))),
+      el("tbody", {}, ...r.factions.map(f => el("tr", {}, el("th", {scope: "row"}, f), ...r.characters.map(c => { const cell = cellOf([f, c.name]), secret = cell?.deeds.some(d => !d.known);
+        return el("td", {}, el("button", {class: "plain", "aria-pressed": String(repCell?.[0] === f && repCell[1] === c.name), "aria-label": `${c.short}, ${f}: ${unsure(f) ? "not known" : cell ? `${signed(cell.total)} ${cell.standing}` : "0 Neutral"}${secret ? ", with a secret deed" : ""}`,
+          onclick: () => { repCell = [f, c.name]; repForm = null; draw(); $("rephistory").focus(); }}, unsure(f) ? "?" : cell ? `${signed(cell.total)} ${cell.standing}${secret ? " *" : ""}` : "0")); })))))) : el("p", {}, "No factions were found in your note folders."),
+    r.factions.some(f => Object.values(r.table[f] || {}).some(c => c.deeds.some(d => !d.known))) && el("p", {class: "hint"}, "* has a deed they do not know about yet."),
+    repForm ? (repForm.what === "found" ? foundForm(...repForm.args) : addForm()) : el("div", {class: "acts", style: "margin-top:14px"}, el("button", {onclick: () => { repForm = {what: "add"}; draw(); }}, "Add a change")),
+    ...(repCell ? history() : [])];
+
+  const members = () => {
+    const row = ([npc, of], guess) => {
+      if (!memberDrafts.has(npc)) memberDrafts.set(npc, of.map(p => [...p]));
+      const pairs = memberDrafts.get(npc), list = el("div", {class: "acts"});
+      const paint = () => list.replaceChildren(...pairs.map((p, i) => el("span", {class: "acts"},
+          el("select", {"aria-label": `Faction of ${npc}`, onchange: e => p[0] = e.target.value}, ...[...new Set([p[0], ...r.factions])].map(f => el("option", {value: f, selected: f === p[0]}, f))),
+          tick("Secret", p[1], v => p[1] = v), el("button", {class: "plain", "aria-label": `Take ${p[0]} from ${npc}`, onclick: () => { pairs.splice(i, 1); paint(); }}, "Remove"))),
+        ...(r.factions.length ? [el("button", {class: "plain", onclick: () => { pairs.push([r.factions[0], false]); paint(); }}, "Add a faction")] : []),
+        el("button", {class: guess ? "main" : "", onclick: guard(async () => { await send({member: npc, factions: pairs}, "Saved."); memberDrafts.delete(npc); draw(); })}, guess ? "Agree" : "Save"));
+      paint();
+      return el("section", {class: "deed"}, el("h4", {}, npc, guess && el("small", {}, " from your tags")), list);
+    };
+    const guesses = Object.entries(r.guesses), known = Object.entries(r.members);
+    const fresh = [...memberDrafts].filter(([npc]) => !r.guesses[npc] && !r.members[npc]);
+    const name = el("input", {"aria-label": "Name of the NPC", placeholder: "Name of the NPC\u2019s note", autocomplete: "off"});
+    return [el("p", {class: "hint"}, "Only members saved here, and not marked secret, are named to Claude."),
+      ...(guesses.length ? [el("h3", {}, "Is this right?"), el("div", {class: "acts"}, el("button", {onclick: guard(async () => { for (const [npc, of] of guesses) { r = await api("reputation", {member: npc, factions: memberDrafts.get(npc) || of}); memberDrafts.delete(npc); } draw(); toast("Saved."); })}, `Agree with all ${guesses.length}`)), ...guesses.map(g => row(g, true))] : []),
+      el("h3", {}, "Saved"), ...(known.length || fresh.length ? [...known, ...fresh].map(k => row(k, false)) : [el("p", {}, "None yet.")]),
+      el("form", {class: "acts", style: "margin-top:14px", onsubmit: e => { e.preventDefault(); const npc = name.value.trim(); if (!npc) return; if (r.members[npc] || r.guesses[npc]) return toast(`${npc} is on the list already.`); memberDrafts.set(npc, [[r.factions[0], false]]); draw(); toast("Choose the faction, then save."); }}, name, el("button", {type: "submit", disabled: !r.factions.length}, "Add an NPC"))];
+  };
+
+  const alerts = () => [job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
+    ...r.broken.map(b => el("div", {class: "notice"}, `Line ${b.line} of the note, under ${b.faction}: ${b.why} I leave that faction alone until it is fixed.`)),
+    r.unexplained.length && el("div", {class: "notice"}, `${plural(r.unexplained.length, "change")} in the note without a reason: ${r.unexplained.map(b => `line ${b.line} (${b.faction})`).join(", ")}.`),
+    r.unlinked.length && el("details", {class: "notice"}, el("summary", {}, `Show standings on ${plural(r.unlinked.length, "faction note")}`), el("p", {}, `Adds a short section to the end of: ${r.unlinked.join(", ")}. Nothing else in them changes, and each is copied first.`),
+      el("button", {onclick: guard(() => send({link: true}, "Added."))}, r.unlinked.length === 1 ? "Add it to this note" : `Add it to these ${r.unlinked.length} notes`))].filter(Boolean);
+  const draw = () => page.replaceChildren(...[...alerts(),
+    el("div", {class: "as"}, ...[["open", `To decide${r.open.length ? ` (${r.open.length})` : ""}`], ["standings", "Standings"], ["members", "Members"]].map(([id, name]) => el("button", {"aria-pressed": String(repPart === id), onclick: () => { repPart = id; repForm = null; draw(); }}, name))),
+    r.undo && el("div", {class: "acts undo"}, el("button", {class: "plain", onclick: guard(() => send({undo: true}, "Put back as it was."))}, "Undo"), el("span", {class: "hint"}, r.undo)),
+    ...{open: toDecide, standings, members}[repPart]()].filter(Boolean));
+  draw();
+  return [page];
+}
 
 /* ---- character voices ---- */
 function drawVoices({characters: all, index}, openName = null) {
