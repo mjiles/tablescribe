@@ -42,6 +42,7 @@ from tablescribe.people import People, matching_prints
 from tablescribe.people import progress as people_progress
 from tablescribe.naming import NamingRound, table_members
 from tablescribe.output import to_markdown
+from tablescribe import reputation_page as rep
 from tablescribe.recap import change_recap, load_recap
 from tablescribe.pipeline import Settings, load_embeddings, readiness, rematch
 from tablescribe.review import LINE_PAD_S, MIN_TEACH_S, Reviewer
@@ -65,7 +66,7 @@ AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
 MAX_JSON = 100_000
 SEVERAL_PEOPLE = "Several at once"
 BRIEF = "~brief"  # the brief's place in the job list; not a possible session name
-RECAP, CHECK = "~recap", "~continuity"
+RECAP, CHECK, REPUTATION = "~recap", "~continuity", "~reputation"
 PERSON = "~person:"  # followed by who the write-up is about
 BACKUP_EVERY_S = 6 * 3600
 
@@ -235,6 +236,7 @@ class App:
         words, failed = self.cfg.words, self.jobs.failed
         return {"recap": {"busy": bool(job and job["sid"] == RECAP), "error": failed.get(RECAP, "")},
                 "continuity": {"busy": bool(job and job["sid"] == CHECK), "error": failed.get(CHECK, "")},
+                "reputation": {"busy": bool(job and job["sid"] == REPUTATION), "error": failed.get(REPUTATION, "")},
                 "brief": {"busy": writing, "error": self.jobs.failed.get(BRIEF, ""),
                           "share": round(brief_progress(self.data, self.cfg), 3) if writing else 0},
                 "person": {"busy": about, "share": round(people_progress(self.data), 3) if about else 0,
@@ -619,6 +621,49 @@ class App:
             raise Problem(str(e)) from None
         return self.continuity()
 
+    def _reputation(self, work) -> dict:
+        if not self.cfg.game:
+            raise Problem("Reputation is only for games.")
+        try:
+            work()
+            return rep.view(self.data, self.cfg, self.title) if self.cfg.reputation else {"ready": False}
+        except (RuntimeError, ValueError) as e:
+            raise Problem(str(e)) from None
+
+    def reputation(self) -> dict:
+        return self._reputation(lambda: None)
+
+    def change_reputation(self, body: dict) -> dict:
+        """One of suggest, accept, reject, add, found, undo, member and link."""
+        if not self.cfg.game or not self.cfg.reputation:
+            raise Problem("Choose where the reputation note goes in Settings first.")
+        if body.get("suggest") is True:
+            if not recordings(self.data, self.cfg):
+                raise Problem("There is no finished transcript yet.")
+            return self._start(REPUTATION, ["reputation"])
+        job, at = self.jobs.current(), (self.data, self.cfg)
+        if job and (job["sid"] == REPUTATION or job["kind"] == "wrapup"):
+            raise Problem("Suggestions are still being made. Try again when that is done.", 409)
+        get, names = body.get, ("faction", "character", "session", "points", "text")
+        add, found = body.get("add"), body.get("found")
+        if "accept" in body:
+            work = lambda: rep.accept(*at, get("accept"), get("points"), get("text"), get("known"))  # noqa: E731
+        elif "reject" in body:
+            work = lambda: rep.reject(self.data, get("reject"))  # noqa: E731
+        elif isinstance(add, dict):
+            work = lambda: rep.add_by_hand(*at, **{k: add.get(k) for k in (*names, "known")})  # noqa: E731
+        elif isinstance(found, dict):
+            work = lambda: rep.found_out(*at, **{k: found.get(k) for k in (*names, "line")})  # noqa: E731
+        elif get("undo") is True:
+            work = lambda: rep.undo(*at)  # noqa: E731
+        elif "member" in body:
+            work = lambda: rep.set_factions(*at, get("member"), get("factions"))  # noqa: E731
+        elif get("link") is True:
+            work = lambda: rep.link_notes(*at)  # noqa: E731
+        else:
+            raise Problem("Bad request.")
+        return self._reputation(work)
+
     # ---- the review after a session ----
 
     def review(self, sid: str) -> dict:
@@ -775,7 +820,7 @@ class App:
         return {"kinds": [{"id": k.id, "name": k.name, "host": k.host} for k in KINDS.values()],
                 "kind": cfg.kind, "host": cfg.host, "players": cfg.players,
                 "glossary": cfg.glossary, "naming": cfg.naming, "sharing": cfg.sharing,
-                "even": cfg.even, "volume": cfg.volume, "notes": cfg.notes, "npc_index": cfg.npc_index or "",
+                "even": cfg.even, "volume": cfg.volume, "notes": cfg.notes, "npc_index": cfg.npc_index or "", "reputation": cfg.reputation or "",
                 "chosen": sorted(chosen), "file": self.table_file.exists(), "samples": samples,
                 "backup": {"folder": str(folder), "last": time.strftime(
                     "%Y-%m-%d %H:%M", time.localtime(zips[-1].stat().st_mtime)) if zips else ""}}
@@ -1031,7 +1076,7 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                     out = app.state()
                 return self._json(out)
             if len(parts) == 2 and parts[0] == "api" and parts[1] in (
-                    "characters", "table", "settings", "asked", "recap", "continuity"):
+                    "characters", "table", "settings", "asked", "recap", "continuity", "reputation"):
                 with app.lock:
                     out = getattr(app, parts[1])()
                 return self._json(out)
@@ -1087,7 +1132,7 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 raise Problem("Bad request.")
             change = {"characters": app.note_character, "settings": app.change_settings,
                       "person": app.write_person, "recap": app.change_recap,
-                      "continuity": app.change_continuity}.get(parts[-1] if parts else "")
+                      "continuity": app.change_continuity, "reputation": app.change_reputation}.get(parts[-1] if parts else "")
             if len(parts) == 2 and parts[0] == "api" and change:
                 with app.lock:
                     return self._json(change(body))
