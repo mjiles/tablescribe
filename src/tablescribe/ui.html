@@ -1274,32 +1274,37 @@ function drawReputation(r) {
     repForm ? (repForm.what === "found" ? foundForm(...repForm.args) : addForm()) : el("div", {class: "acts", style: "margin-top:14px"}, el("button", {onclick: () => { repForm = {what: "add"}; draw(); }}, "Add a change")),
     ...(repCell ? history() : [])];
 
+  const saveMember = async (npc, factions, was) => {
+    try { await send({member: npc, factions, was}, "Saved."); }
+    catch (e) { r = await api("reputation"); throw e; }
+    finally { memberDrafts.delete(npc); draw(); }
+  };
   const members = () => {
     const row = ([npc, of], guess) => {
-      if (!memberDrafts.has(npc)) memberDrafts.set(npc, of.map(p => [...p]));
-      const pairs = memberDrafts.get(npc), list = el("div", {class: "acts"});
+      const draft = memberDrafts.get(npc) || {pairs: of.map(p => [...p]), was: guess ? [] : of};
+      const pairs = draft.pairs, touch = () => memberDrafts.set(npc, draft), list = el("div", {class: "acts"});
       const paint = () => list.replaceChildren(...pairs.map((p, i) => el("span", {class: "acts"},
-          el("select", {"aria-label": `Faction of ${npc}`, onchange: e => p[0] = e.target.value}, ...[...new Set([p[0], ...r.factions])].map(f => el("option", {value: f, selected: f === p[0]}, f))),
-          tick("Secret", p[1], v => p[1] = v), el("button", {class: "plain", "aria-label": `Take ${p[0]} from ${npc}`, onclick: () => { pairs.splice(i, 1); paint(); }}, "Remove"))),
-        ...(r.factions.length ? [el("button", {class: "plain", onclick: () => { pairs.push([r.factions[0], false]); paint(); }}, "Add a faction")] : []),
-        el("button", {class: guess ? "main" : "", onclick: guard(async () => { await send({member: npc, factions: pairs}, "Saved."); memberDrafts.delete(npc); draw(); })}, guess ? "Agree" : "Save"));
+          el("select", {"aria-label": `Faction of ${npc}`, onchange: e => { p[0] = e.target.value; touch(); }}, ...[...new Set([p[0], ...r.factions])].map(f => el("option", {value: f, selected: f === p[0]}, f))),
+          tick("Secret", p[1], v => { p[1] = v; touch(); }), el("button", {class: "plain", "aria-label": `Take ${p[0]} from ${npc}`, onclick: () => { pairs.splice(i, 1); touch(); paint(); }}, "Remove"))),
+        ...(r.factions.length ? [el("button", {class: "plain", onclick: () => { pairs.push([r.factions[0], false]); touch(); paint(); }}, "Add a faction")] : []),
+        el("button", {class: guess ? "main" : "", onclick: guard(() => saveMember(npc, pairs, draft.was))}, guess ? "Agree" : "Save"));
       paint();
       return el("section", {class: "deed"}, el("h4", {}, npc, guess && el("small", {}, " from your tags")), list);
     };
     const guesses = Object.entries(r.guesses), known = Object.entries(r.members);
-    const fresh = [...memberDrafts].filter(([npc]) => !r.guesses[npc] && !r.members[npc]);
+    const fresh = [...memberDrafts].filter(([npc]) => !r.guesses[npc] && !r.members[npc]).map(([npc, d]) => [npc, d.pairs]);
     const name = el("input", {"aria-label": "Name of the NPC", placeholder: "Name of the NPC\u2019s note", autocomplete: "off"});
     return [el("p", {class: "hint"}, "Only members saved here, and not marked secret, are named to Claude."),
-      ...(guesses.length ? [el("h3", {}, "Is this right?"), el("div", {class: "acts"}, el("button", {onclick: guard(async () => { for (const [npc, of] of guesses) { r = await api("reputation", {member: npc, factions: memberDrafts.get(npc) || of}); memberDrafts.delete(npc); } draw(); toast("Saved."); })}, `Agree with all ${guesses.length}`)), ...guesses.map(g => row(g, true))] : []),
+      ...(guesses.length ? [el("h3", {}, "Is this right?"), el("div", {class: "acts"}, el("button", {onclick: guard(async () => { for (const [npc, of] of guesses) { await saveMember(npc, memberDrafts.get(npc)?.pairs || of, []); } draw(); toast("Saved."); })}, `Agree with all ${guesses.length}`)), ...guesses.map(g => row(g, true))] : []),
       el("h3", {}, "Saved"), ...(known.length || fresh.length ? [...known, ...fresh].map(k => row(k, false)) : [el("p", {}, "None yet.")]),
-      el("form", {class: "acts", style: "margin-top:14px", onsubmit: e => { e.preventDefault(); const npc = name.value.trim(); if (!npc) return; if (r.members[npc] || r.guesses[npc]) return toast(`${npc} is on the list already.`); memberDrafts.set(npc, [[r.factions[0], false]]); draw(); toast("Choose the faction, then save."); }}, name, el("button", {type: "submit", disabled: !r.factions.length}, "Add an NPC"))];
+      el("form", {class: "acts", style: "margin-top:14px", onsubmit: e => { e.preventDefault(); const npc = name.value.trim(); if (!npc) return; if (r.members[npc] || r.guesses[npc]) return toast(`${npc} is on the list already.`); memberDrafts.set(npc, {pairs: [[r.factions[0], false]], was: []}); draw(); toast("Choose the faction, then save."); }}, name, el("button", {type: "submit", disabled: !r.factions.length}, "Add an NPC"))];
   };
 
   const alerts = () => [job.error && el("p", {class: "error"}, "That stopped with a problem: " + job.error),
     ...r.broken.map(b => el("div", {class: "notice"}, `Line ${b.line} of the note, under ${b.faction}: ${b.why} I leave that faction alone until it is fixed.`)),
     r.unexplained.length && el("div", {class: "notice"}, `${plural(r.unexplained.length, "change")} in the note without a reason: ${r.unexplained.map(b => `line ${b.line} (${b.faction})`).join(", ")}.`),
     r.unlinked.length && el("details", {class: "notice"}, el("summary", {}, `Show standings on ${plural(r.unlinked.length, "faction note")}`), el("p", {}, `Adds a short section to the end of: ${r.unlinked.join(", ")}. Nothing else in them changes, and each is copied first.`),
-      el("button", {onclick: guard(() => send({link: true}, "Added."))}, r.unlinked.length === 1 ? "Add it to this note" : `Add it to these ${r.unlinked.length} notes`))].filter(Boolean);
+      el("button", {onclick: guard(() => send({link: r.unlinked}, "Added."))}, r.unlinked.length === 1 ? "Add it to this note" : `Add it to these ${r.unlinked.length} notes`))].filter(Boolean);
   const draw = () => page.replaceChildren(...[...alerts(),
     el("div", {class: "as"}, ...[["open", `To decide${r.open.length ? ` (${r.open.length})` : ""}`], ["standings", "Standings"], ["members", "Members"]].map(([id, name]) => el("button", {"aria-pressed": String(repPart === id), onclick: () => { repPart = id; repForm = null; draw(); }}, name))),
     r.undo && el("div", {class: "acts undo"}, el("button", {class: "plain", onclick: guard(() => send({undo: true}, "Put back as it was."))}, "Undo"), el("span", {class: "hint"}, r.undo)),

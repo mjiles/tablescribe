@@ -122,24 +122,42 @@ def _notes(folders: list[str | Path], kind: str) -> list[tuple[Path, str, str]]:
     return list(out.values())
 
 
+def _hidden(front: str, text: str) -> bool:
+    """The whole note is marked as secret, in any of the ways a note can be."""
+    return _one(front, "hidden").casefold() == "true" or not without_secrets(text) \
+        or bool({"dm-only", "dm-secret"} & {_tag(t.lstrip("#")) for t in _many(front, "tags")})
+
+
 def factions(cfg: TableConfig) -> list[FactionNote]:
     out = []
     for path, front, text in _notes(cfg.notes, "faction"):
         public = without_secrets(text)
-        about = f"{_one(front, 'summary')} {public[:ABOUT]}" if public else ""
+        about = f"{_one(front, 'summary')} {public[:ABOUT]}" if not _hidden(front, text) else ""
         out.append(FactionNote(path.stem, path, " ".join(about.split())))
     return out
 
 
+def _sheets(cfg: TableConfig) -> list[tuple[str, set[str]]]:
+    """(name of the note, everything the character is called) for each player character."""
+    return [(path.stem, {n.casefold() for n in (path.stem, path.stem.split()[0], *_many(front, "aliases"))})
+            for path, front, _ in _notes([_path(cfg).parent], "pc")]
+
+
 def characters(cfg: TableConfig) -> dict[str, str]:
     """What a character is called in the transcripts -> the name of their note."""
-    found = [(path.stem, {n.casefold() for n in (path.stem, path.stem.split()[0], *_many(front, "aliases"))})
-             for path, front, _ in _notes([_path(cfg).parent], "pc")]
-    out = {}
+    found, out = _sheets(cfg), {}
     for name in filter(None, cfg.players.values()):
         fits = [note for note, names in found if name.casefold() in names]
         out[name] = fits[0] if len(fits) == 1 else name
     return out
+
+
+def nicknames(cfg: TableConfig) -> dict[str, str]:
+    """Anything a character is called, in small letters -> the name of their note. A name two
+    of them share is left out."""
+    found = _sheets(cfg)
+    out = {n: note for note, names in found for n in names if sum(n in other for _, other in found) == 1}
+    return out | {note.casefold(): note for note, _ in found}
 
 
 def _tag(name: str) -> str:
@@ -152,8 +170,7 @@ def guess_members(cfg: TableConfig) -> dict[str, list[tuple[str, bool]]]:
     out = {}
     for path, front, text in _notes(cfg.notes, "npc"):
         tags = [_tag(t) for t in _many(front, "tags")]
-        secret = _one(front, "hidden").casefold() == "true" or not without_secrets(text) \
-            or bool({"dm-only", "dm-secret"} & set(tags))
+        secret = _hidden(front, text)
         if mine := [(known[t], secret) for t in dict.fromkeys(tags) if t in known]:
             out[path.stem] = mine
     return out

@@ -115,6 +115,9 @@ def choose(data: Path, table: Path, key: str, value) -> None:
     if key == "reputation" and value and any(
             Path(value).resolve().is_relative_to(Path(n).resolve()) for n in load_config(data, table).notes):
         raise BadSetting("Keep this note outside the folders the continuity check reads.")
+    note = load_config(data, table).reputation if key == "notes" else None
+    if note and any(Path(note).resolve().is_relative_to(Path(n).resolve()) for n in value):
+        raise BadSetting("The reputation note is inside that folder. Choose folders without it.")
     if key == "glossary" and Path(table).exists():
         return save_glossary(table, value)
     _save(data, {**load_choices(data), key: value})

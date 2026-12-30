@@ -43,12 +43,26 @@ function repFile(plugin) {
   const f = plugin.app.vault.getAbstractFileByPath((0, import_obsidian6.normalizePath)(plugin.settings.reputationPath || ""));
   return f instanceof import_obsidian6.TFile ? f : null;
 }
+/** What each character is called -> the name of their note. A name two of them share is left out. */
+function repNames(plugin) {
+  const names = new Map(), twice = new Set(), party = plugin.partyFiles();
+  for (const f of party) {
+    const aliases = plugin.app.metadataCache?.getFileCache(f)?.frontmatter?.aliases ?? [];
+    for (const n of new Set([firstName(f.basename), ...[aliases].flat()].map((x) => String(x).toLowerCase()))) {
+      if (names.has(n)) twice.add(n);
+      names.set(n, f.basename);
+    }
+  }
+  for (const n of twice) names.delete(n);
+  for (const f of party) names.set(f.basename.toLowerCase(), f.basename);
+  return names;
+}
 async function repFound(plugin, faction, who, deed, session, points, why) {
   const f = repFile(plugin);
   if (!f) throw new Error("The reputation note is not there.");
   let line = "";
   await plugin.app.vault.process(f, (text) => {
-    const got = repFindOut(text, faction, who, deed.raw, session, points, why);
+    const got = repFindOut(text, faction, who, deed.raw, session, points, why, repNames(plugin));
     line = got.line;
     return got.text;
   });
@@ -58,7 +72,7 @@ async function repUndo(plugin, item) {
   const f = plugin.app.vault.getAbstractFileByPath(item.path);
   try {
     if (!(f instanceof import_obsidian6.TFile)) throw new Error("The reputation note is not there.");
-    await plugin.app.vault.process(f, (text) => repTakeBack(text, item.faction, item.who, item.line, item.putBack));
+    await plugin.app.vault.process(f, (text) => repTakeBack(text, item.faction, item.who, item.line, item.putBack, repNames(plugin)));
     return true;
   } catch (e) {
     new import_obsidian6.Notice(e.message);
@@ -69,7 +83,7 @@ async function repUndo(plugin, item) {
 async function repSection(view, card, file, fm) {
   const p = view.plugin, note = repFile(p);
   if (p.settings.tableSafe || !note || file === note) return;
-  const book = repParse(await view.app.vault.cachedRead(note));
+  const book = repParse(await view.app.vault.cachedRead(note), repNames(p));
   const party = p.partyFiles().map((f) => f.basename), name = file.basename;
   const deedsOf = (faction, who) => {
     const people = book.factions.get(repSame(book.factions.keys(), faction));

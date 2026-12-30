@@ -88,7 +88,7 @@ def without_secrets(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def read_notes(folders: list[str]) -> list[tuple[str, str]]:
+def read_notes(folders: list[str], leave_out: str | None = None) -> list[tuple[str, str]]:
     """(name, text without secrets) of every note in the chosen folders."""
     out = []
     for folder in folders:
@@ -98,6 +98,8 @@ def read_notes(folders: list[str]) -> list[tuple[str, str]]:
         for path in sorted(root.rglob("*.md")):
             if any(p.startswith(".") for p in path.relative_to(root).parts):
                 continue
+            if leave_out and path.resolve() == Path(leave_out).resolve():
+                continue        # the reputation note, which is all secrets
             try:
                 text = without_secrets(path.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError):
@@ -151,7 +153,7 @@ def check(data: Path, cfg: TableConfig, runner: ClaudeRunner, library: Library) 
     if not finder.lines:
         raise RuntimeError(f"There is no finished {cfg.words.one.lower()} yet.")
     todo, keep = [], {}
-    read = read_notes(cfg.notes)
+    read = read_notes(cfg.notes, cfg.reputation)
     for name, text in read:
         words = _wanted(name)
         if not words or not any(finder.seen[w] for w in words):

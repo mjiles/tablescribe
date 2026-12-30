@@ -72,9 +72,10 @@ def _about(cfg: TableConfig) -> tuple[list[FactionNote], dict[str, list[str]]]:
     """The factions and members that may be sent."""
     book, notes = parse(read(cfg)), factions(cfg)
     hidden = {f.name.casefold() for f in notes if not f.about}      # the whole note is secret
-    known = [f for f in notes if f.about]
+    hidden |= {n.casefold() for n in book.secret}
+    known = [f for f in notes if f.name.casefold() not in hidden]
     have = {f.name.casefold() for f in notes}
-    known += [FactionNote(n, Path(), "") for n in book.factions if n.casefold() not in have]
+    known += [FactionNote(n, Path(), "") for n in book.factions if n.casefold() not in have | hidden]
     if not known:
         raise RuntimeError("No faction notes were found. Check the note folders in Settings.")
     members = {npc: open_ for npc, of in book.members.items()

@@ -104,3 +104,11 @@ def test_without_factions_it_says_what_to_do(table):
     table.cfg.notes = []
     with pytest.raises(RuntimeError, match="No faction notes"):
         suggest(table.data, table.cfg, Claude(), "s04")
+
+
+def test_secret_factions_are_never_sent(table):
+    note(table.world / "Factions" / "Night Court.md", "---\ntype: faction\nhidden: true\nsummary: Owlish\n---\n# Night Court\nOwls.\n")
+    note(table.note, "## Pale Cult #dm-only\n\n## Members\n- [[Finch]]: Pale Cult\n- [[Wren]]: Night Court\n")
+    c = Claude()
+    suggest(table.data, table.cfg, c, "s04")
+    assert not any(w in c.seen[0] for w in ("Pale Cult", "Finch", "Night Court", "Owl", "Wren")) and "Harbor Guard" in c.seen[0]

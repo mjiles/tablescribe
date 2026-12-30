@@ -133,3 +133,27 @@ def test_the_setting(vault, tmp_path):
     assert load_config(vault.data, table).reputation is None
     table.write_text(f"dm = 'Dana'\n[obsidian]\nreputation = '{vault.note}'\n", encoding="utf-8")
     assert load_config(tmp_path / "d2", table).reputation == str(vault.note)
+
+
+def test_a_hidden_faction_says_nothing_about_itself(vault):
+    note(vault.world / "Factions" / "Pale Cult.md", "---\ntype: faction\nhidden: true\nsummary: s\n---\n# Pale Cult\nBones.\n")
+    note(vault.world / "Factions" / "Night Court.md", "---\ntype: faction\ntags: [dm-secret]\nsummary: s\n---\n# Night Court\nOwls.\n")
+    about = {f.name: f.about for f in factions(vault.cfg)}
+    assert about["Pale Cult"] == about["Night Court"] == "" and about["Harbor Guard"]
+
+
+def test_only_the_named_notes_are_linked(vault):
+    from tablescribe.reputation_page import link_notes
+    link_notes(vault.data, vault.cfg, ["Harbor Guard"])
+    assert [p.stem for p in unlinked(vault.cfg)] == ["Baker's Guild"]
+
+
+def test_the_note_never_ends_up_in_the_continuity_folders(vault, tmp_path):
+    from tablescribe.continuity import read_notes
+    table = tmp_path / "table.toml"
+    table.write_text('kind = "game"\n', encoding="utf-8")
+    choose(vault.data, table, "reputation", vault.cfg.reputation)
+    with pytest.raises(BadSetting, match="reputation note"):
+        choose(vault.data, table, "notes", [str(tmp_path / "vault")])
+    note(vault.note, "## Harbor Guard\n- [[Bram]]: 0\n\t- Not known yet: [Session 2] -4: wore a stolen uniform to get in\n")
+    assert "Reputation" not in [n for n, _ in read_notes([str(tmp_path / "vault")], vault.cfg.reputation)]

@@ -49,6 +49,11 @@ test("a character's card and a faction's card, with an unreadable line", async (
   assert.match((await world().draw("Bakers", "faction")).text, /Line 10/);
   assert.equal((await world().draw("Nobody", "npc")).text, "");
 });
+test("a note that links a character by first name", async () => {
+  const w = world(NOTE.replaceAll("[[Bram Holloway|Bram]]", "[[Bram]]"));
+  assert.match((await w.draw("Captain Oda", "npc")).text, /Bram: -3 Wary/);
+  assert.match((await w.draw("Bram Holloway", "pc")).text, /Harbor Guard: -3 Wary/);
+});
 test("nothing is drawn while secrets are hidden, or without a note", async () => {
   for (const [n, k] of [["Captain Oda", "npc"], ["Bram Holloway", "pc"], ["Harbor Guard", "faction"]]) {
     assert.equal((await world(NOTE, true).draw(n, k)).kids.length, 0);

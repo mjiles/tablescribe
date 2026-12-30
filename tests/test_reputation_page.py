@@ -171,7 +171,7 @@ def test_deciding_over_the_web(web):
     assert "hid crates" in got["undo"]
     status, got = web({"undo": True})
     assert status == 200 and len(got["open"]) == 1 and got["undo"] is None
-    status, got = web({"link": True})
+    status, got = web({"link": ["Harbor Guard", "Baker's Guild"]})
     assert status == 200 and got["unlinked"] == []
 
 
@@ -209,3 +209,56 @@ def test_the_page_has_the_tab_and_the_setting(app, web):
     page = (Path(R.__file__).parent / "ui.html").read_text(encoding="utf-8")
     assert "function drawReputation(" in page and '["rep", "Reputation"]' in page
     assert app.settings()["reputation"] == app.cfg.reputation and app.state()["reputation"] == {"busy": False, "error": ""}
+
+
+def test_a_short_link_in_the_note_is_the_character(rep):
+    change(rep[0], Path(rep[1].reputation), lambda _: "## Harbor Guard\n- [[Bram]]: -3 Wary\n\t- [Session 1] -3: x\n")
+    seen = R.view(*rep, str)
+    assert seen["open"][0]["prior"] == -3 and seen["table"]["Harbor Guard"]["Bram Holloway"]["total"] == -3
+    R.accept(*rep, key(rep), -2, "refused the toll", True)
+    assert "- [[Bram]]: -5 Wary" in read(rep[1]) and read(rep[1]).count("[[Bram") == 1
+    R.undo(*rep)
+    assert "- [[Bram]]: -3 Wary" in read(rep[1])
+
+
+def test_stopping_before_the_decision_is_saved_never_adds_it_twice(rep, monkeypatch):
+    real, calls = R.save, []
+
+    def stops(data, state):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        real(data, state)
+    monkeypatch.setattr(R, "save", stops)
+    with pytest.raises(KeyboardInterrupt):
+        R.accept(*rep, key(rep), -4, "my own words (2 to 1)", True)
+    monkeypatch.setattr(R, "save", real)
+    assert items(rep[0])[0]["state"] == "open"
+    R.accept(*rep, key(rep), -2, "the first words", True)
+    assert read(rep[1]).count("[Session 4]") == 1 and items(rep[0])[0]["state"] == "accepted"
+
+
+def test_members_changed_in_the_note_meanwhile_are_not_overwritten(rep):
+    R.set_factions(*rep, "Finch", [["Smugglers", False]], [])
+    change(rep[0], Path(rep[1].reputation), lambda t: t.replace("]]: Smugglers", "]]: Smugglers #dm-only"))
+    with pytest.raises(ValueError, match="changed in the note"):
+        R.set_factions(*rep, "Finch", [["Smugglers", False]], [["Smugglers", False]])
+    assert "Smugglers #dm-only" in read(rep[1])
+    R.set_factions(*rep, "Finch", [], [["Smugglers", True]])
+
+
+def test_every_interrupted_try_is_remembered(rep, monkeypatch):
+    real = R._changed
+    monkeypatch.setattr(R, "_changed", lambda *a: (_ for _ in ()).throw(VaultError("The note could not be saved.")))
+    with pytest.raises(VaultError):
+        R.accept(*rep, key(rep), -1, "first", True)
+
+    def stops(*a):
+        real(*a)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(R, "_changed", stops)
+    with pytest.raises(KeyboardInterrupt):
+        R.accept(*rep, key(rep), -4, "second", True)
+    monkeypatch.setattr(R, "_changed", real)
+    R.accept(*rep, key(rep), -2, "third", True)
+    assert read(rep[1]).count("[Session 4]") == 1 and "second" in read(rep[1])

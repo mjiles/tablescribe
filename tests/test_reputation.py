@@ -122,3 +122,88 @@ def test_members_are_replaced_for_one_npc_only():
 def test_lines_are_the_same_whatever_their_totals():
     assert same_line("\t- [Session 1] +1 (0 to +1): a", "\t- [Session 1] +1 (+4 to +5): a")
     assert not same_line("\t- [Session 1] +1 (0 to +1): a", "\t- [Session 1] +2 (0 to +2): a")
+
+
+SPACED = ("## Harbor Guard\n- [[Bram]]: -1 Neutral\n  - [Session 1] -1: argued\n"
+          "  - Not known yet: [Session 2] -4: a stolen uniform #dm-only\n")
+NAMES = {"bram": "Bram Holloway", "bram holloway": "Bram Holloway"}
+
+
+def of(text, who="Bram", names=None):
+    return parse(text, names).factions["Harbor Guard"][who]
+
+
+def test_new_deeds_use_the_indent_that_is_there():
+    text, line = add_deed(SPACED, "Harbor Guard", "Bram", Deed(4, -4, "burned the pier"))
+    assert line.startswith("  - [Session 4]") and total(of(text)) == -5
+    assert take_back(text, "Harbor Guard", "Bram", line) == add_totals(SPACED)
+    secret = SPACED.splitlines()[3]
+    text, line = find_out(SPACED, "Harbor Guard", "Bram", secret, 5, -4, "saw it")
+    assert total(of(text)) == -5
+    assert take_back(text, "Harbor Guard", "Bram", line, secret) == add_totals(SPACED)
+
+
+def add_totals(text):
+    return text.replace("] -1: argued", "] -1 (0 to -1): argued")
+
+
+@pytest.mark.parametrize("link", ["Bram", "Players/Bram Holloway|Bram"])
+def test_a_short_name_or_a_folder_is_the_same_character(link):
+    text = f"## Harbor Guard\n- [[{link}]]: -3 Wary\n\t- [Session 1] -3: x\n"
+    text, line = add_deed(text, "Harbor Guard", "Bram Holloway", Deed(2, -2, "y"), "Bram", NAMES)
+    assert f"- [[{link}]]: -5 Wary\n" in text and text.count("[[") == 1
+    assert total(of(text, "Bram Holloway", NAMES)) == -5
+    assert "-3 Wary" in take_back(text, "Harbor Guard", "Bram Holloway", line, names=NAMES)
+
+
+def test_other_lines_with_a_link_are_left_alone():
+    mine = "- [[Captain Oda]] runs the docks\n- [[Pell]]: 2nd in command\n"
+    text, _ = add_deed(f"## Harbor Guard\n{mine}", "Harbor Guard", "Bram", Deed(1, 1, "x"))
+    assert mine in text
+    text, _ = add_deed(text, "Harbor Guard", "Pell", Deed(1, 1, "x"))
+    assert "- [[Pell]]: +1 Neutral 2nd in command\n" in text
+
+
+NESTED = ("## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- Not known yet: [Session 1] -4: a uniform #dm-only\n"
+          "\t\t- 3 guards saw it\n\t\t- ask Oda\n\t- [Session 2] +1 (0 to +1): a fine\n")
+
+
+def test_words_under_a_deed_go_with_it():
+    secret = NESTED.splitlines()[2]
+    text, line = find_out(NESTED, "Harbor Guard", "Bram", secret, 3, -4, "told")
+    assert text.endswith(f"{line}\n\t\t- 3 guards saw it\n\t\t- ask Oda\n") and total(of(text)) == -3
+    back = take_back(text, "Harbor Guard", "Bram", line, secret)
+    assert parse(back).broken == [] and total(of(back)) == 1 and "\t\t- 3 guards saw it\n\t\t- ask Oda\n" in back
+
+
+def test_a_deed_with_words_under_it_is_not_taken_out():
+    with pytest.raises(ValueError, match="written under"):
+        take_back(NESTED, "Harbor Guard", "Bram", NESTED.splitlines()[2])
+
+
+def test_nothing_else_may_turn_into_a_deed():
+    loose = NESTED.replace("#dm-only\n\t\t- 3", "#dm-only\n\n\t\t- 3")
+    with pytest.raises(ValueError, match="Obsidian"):
+        take_back(loose, "Harbor Guard", "Bram", NESTED.splitlines()[2])
+
+
+def test_totals_are_only_what_follows_the_points():
+    assert same_line("\t- [Session 1] -2 (0 to -2): lost (2 to 1)", "- [Session 1] -2: lost (2 to 1)")
+    assert not same_line("- [Session 1] -2: lost (2 to 1)", "- [Session 1] -2: lost")
+
+
+def test_a_tag_before_the_number_does_not_stop_an_edit():
+    text = "## Harbor Guard\n- [[Bram]]: 0\n\t- #dm-only [Session 2] -4: x\n"
+    assert total(of(add_deed(text, "Harbor Guard", "Bram", Deed(3, 1, "y"))[0])) == -3
+
+
+def test_a_mark_at_the_start_of_the_file_does_not_hide_the_members():
+    assert set_member("\ufeff## Members\n", "Finch", [("Smugglers", False)]).count("## Members") == 1
+
+
+def test_a_windows_note_without_a_last_newline_keeps_clean_line_ends():
+    note = SPACED.rstrip("\n").replace("\n", "\r\n")
+    text, line = find_out(note, "Harbor Guard", "Bram", SPACED.splitlines()[3], 5, -4, "saw it")
+    back = take_back(text, "Harbor Guard", "Bram", line, SPACED.splitlines()[3])
+    for t in (text, back, take_back(text, "Harbor Guard", "Bram", line)):
+        assert "\r\r" not in t and not t.endswith("\r")

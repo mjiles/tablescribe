@@ -10,11 +10,12 @@ from pathlib import Path
 
 from tablescribe.brief import recordings
 from tablescribe.config import TableConfig
-from tablescribe.reputation import (Deed, _hold, _write, add_deed, find_out, parse, same_line, set_member,
+from tablescribe.reputation import (Deed, _hold, _same, _write, add_deed, find_out, parse, same_line, set_member,
                                     standing, take_back, total)
 from tablescribe.reputation_suggest import items, load, save
 from tablescribe.reputation_vault import _path as _note
-from tablescribe.reputation_vault import change, characters, factions, guess_members, link, read, unlinked
+from tablescribe.reputation_vault import (change, characters, factions, guess_members, link, nicknames, read,
+                                          unlinked)
 from tablescribe.send import place, session_number
 
 MOST = 20       # points one change may have: enough to go from one end to the other
@@ -89,18 +90,21 @@ def _open_item(state: dict, key) -> dict:
     return found
 
 
-def _add(data: Path, cfg: TableConfig, faction: str, character: str, deed: Deed, again: bool) -> str:
+def _add(data: Path, cfg: TableConfig, faction: str, character: str, deed: Deed, tries: list[str] | None = None) -> str:
+    """`tries`: the bullets that this or an earlier try may have written. None for a change made by hand."""
     who, short = _character(cfg, character)
+    names = nicknames(cfg)
 
     def edit(text: str) -> tuple[str, str]:
-        book, lines = parse(text), text.split("\n")
+        book, lines = parse(text, names), text.split("\n")
         of = next((c for f, c in book.factions.items() if f.casefold() == faction.casefold()), {})
         for d in of.get(who, []):
-            if same_line(lines[d.line].rstrip("\r"), _write(deed)):
-                if not again:
+            line = lines[d.line].rstrip("\r")
+            if same_line(line, _write(deed)) or any(same_line(line, t) for t in tries or []):
+                if tries is None:
                     raise ValueError("That is in the note already.")
-                return text, lines[d.line].rstrip("\r")
-        return add_deed(text, faction, who, deed, short)
+                return text, line
+        return add_deed(text, faction, who, deed, short, names)
     return _changed(data, cfg, edit)
 
 
@@ -108,8 +112,11 @@ def accept(data: Path, cfg: TableConfig, key, points, text, known) -> None:
     state = load(data)
     item = _open_item(state, key)
     deed = Deed(session_number(item["session"]), _points(points), _why(text), item["at"], _flag(known))
-    line = _add(data, cfg, item["faction"], item["character"], deed, again=True)
+    item["tries"] = [*item.get("tries", []), _write(deed)]
+    save(data, state)       # so that the next try finds what this one wrote, if it is stopped
+    line = _add(data, cfg, item["faction"], item["character"], deed, item["tries"])
     item["state"] = "accepted"
+    del item["tries"]
     _done(state, "accept", line.strip(" \t-"), key=key, faction=item["faction"], character=item["character"], line=line)
     save(data, state)
 
@@ -125,7 +132,7 @@ def reject(data: Path, key) -> None:
 def add_by_hand(data: Path, cfg: TableConfig, faction, character, session, points, text, known) -> None:
     deed = Deed(_session(session), _points(points), _why(text), "", _flag(known))
     faction = _name(faction)
-    line = _add(data, cfg, faction, character, deed, again=False)
+    line = _add(data, cfg, faction, character, deed)
     state = load(data)
     _done(state, "add", line.strip(" \t-"), faction=faction, character=character, line=line)
     save(data, state)
@@ -136,7 +143,8 @@ def found_out(data: Path, cfg: TableConfig, faction, character, line, session, p
         raise ValueError("Bad request.")
     session, points, text = _session(session), _points(points), _why(text)
     faction, (who, _) = _name(faction), _character(cfg, character)
-    new = _changed(data, cfg, lambda t: find_out(t, faction, who, line, session, points, text))
+    names = nicknames(cfg)
+    new = _changed(data, cfg, lambda t: find_out(t, faction, who, line, session, points, text, names))
     state = load(data)
     _done(state, "found", new.strip(" \t-"), faction=faction, character=who, line=new, put_back=line)
     save(data, state)
@@ -149,8 +157,9 @@ def undo(data: Path, cfg: TableConfig) -> None:
     if not last:
         raise ValueError("There is nothing to undo.")
     if last.get("line"):
+        names = nicknames(cfg)
         change(data, _note(cfg), lambda t: take_back(t, last["faction"], last["character"], last["line"],
-                                                     last.get("put_back", "")))
+                                                     last.get("put_back", ""), names))
     for s in state["sessions"].values():
         for d in s["items"]:
             if d["key"] == last.get("key"):
@@ -159,15 +168,26 @@ def undo(data: Path, cfg: TableConfig) -> None:
     save(data, state)
 
 
-def set_factions(data: Path, cfg: TableConfig, npc, of) -> None:
-    if not isinstance(of, list) or not all(isinstance(p, list) and len(p) == 2 for p in of):
+def set_factions(data: Path, cfg: TableConfig, npc, of, was=None) -> None:
+    """`was` is what the page showed before the host changed it."""
+    pairs = lambda v: isinstance(v, list) and all(isinstance(p, list) and len(p) == 2 for p in v)  # noqa: E731
+    if not pairs(of) or not (was is None or pairs(was)):
         raise ValueError("Bad request.")
-    npc, pairs = _name(npc), [(_name(f), _flag(secret)) for f, secret in of]
-    change(data, _note(cfg), lambda t: set_member(t, npc, pairs))
+    npc, new = _name(npc), [(_name(f), _flag(secret)) for f, secret in of]
+
+    def edit(text: str) -> str:
+        members = parse(text).members
+        if was is not None and [list(m) for m in members.get(_same(members, npc), [])] != was:
+            raise ValueError(f"{npc} was changed in the note meanwhile, so nothing was saved. Look again.")
+        return set_member(text, npc, new)
+    change(data, _note(cfg), edit)
 
 
-def link_notes(data: Path, cfg: TableConfig) -> None:
-    link(data, cfg, unlinked(cfg))
+def link_notes(data: Path, cfg: TableConfig, names) -> None:
+    """Only the notes the page listed."""
+    if not isinstance(names, list):
+        raise ValueError("Bad request.")
+    link(data, cfg, [p for p in unlinked(cfg) if p.stem in names])
 
 
 def _around(deeds: list[Deed], session: int | None) -> tuple[int, list[int]]:
@@ -189,7 +209,7 @@ def _heard(data: Path, cfg: TableConfig, d: Deed, title: Callable[[str], str]) -
 def view(data: Path, cfg: TableConfig, title: Callable[[str], str]) -> dict:
     """Everything the Reputation page shows."""
     text = read(cfg)
-    book, lines, state = parse(text), text.split("\n"), load(data)
+    book, lines, state = parse(text, nicknames(cfg)), text.split("\n"), load(data)
     bad = {t.faction for t in book.broken}
     names = [f.name for f in factions(cfg)]
     names += [f for f in book.factions if f.casefold() not in {n.casefold() for n in names}]

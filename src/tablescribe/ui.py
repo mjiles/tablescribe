@@ -657,9 +657,9 @@ class App:
         elif get("undo") is True:
             work = lambda: rep.undo(*at)  # noqa: E731
         elif "member" in body:
-            work = lambda: rep.set_factions(*at, get("member"), get("factions"))  # noqa: E731
-        elif get("link") is True:
-            work = lambda: rep.link_notes(*at)  # noqa: E731
+            work = lambda: rep.set_factions(*at, get("member"), get("factions"), get("was"))  # noqa: E731
+        elif "link" in body:
+            work = lambda: rep.link_notes(*at, get("link"))  # noqa: E731
         else:
             raise Problem("Bad request.")
         return self._reputation(work)
