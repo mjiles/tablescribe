@@ -90,6 +90,14 @@ Second spike: I labeled 48 short clips by ear (35 with one speaker, 12 with two 
 
 **The recap needs approval of its exact words.** Changing a word takes the approval back, because the host knows what the players have not worked out yet and the program does not.
 
+**The reputation note is the record.** Standings live in one Obsidian note that the host can read and edit, not in the program's own data. The page and DM Focus both read it afresh each time, so an edit by hand always wins. Faction notes show their part of it as an embed, so there is no second copy to go stale.
+
+**A secret deed waits.** A faction can only react to what it knows. A deed it has not heard of is kept with its number but does not count. When the faction finds out, the change is dated to that session, since that is when the view of the character moved. Such deeds are never sent to Claude.
+
+**Old reasons are never rewritten.** Each change is a bullet with its number, the totals before and after, and why, so the host can audit it. Only the totals are worked out again when an earlier change is added. A line that cannot be read stops changes to that faction alone and is named by its number, since guessing would make the audit worthless.
+
+**DM Focus is patched, not forked.** Only its built file is at hand. The installer adds marked pieces at known places, and stops if any place is missing or found twice. The rules exist in Python and JavaScript, and both run the same test cases.
+
 ## Known limit
 
 The speaker-separation model itself is not retrained. tablescribe works around its mistakes (per-segment matching, cutting lines where the voice changes, review by ear) but does not fix them. Overlapping speech in particular is under-detected, which is why flagged moments are checked by ear.

@@ -24,6 +24,7 @@ A browser page, running only on your computer, takes it from there.
 - **Ask.** A question about any session gets a short answer, and every point links to the moment it rests on. If the answer is not there, it says so.
 - **Previously on.** A recap to share with the group. It cannot be copied until the host has approved those exact words.
 - **Continuity.** Your notes next to what was said, where both cannot be true.
+- **Reputation.** For games: where each character stands with each faction, and every change with its number and reason.
 
 ![A question answered from three sessions, each point linked to where it was said](docs/images/ask.png)
 
@@ -62,12 +63,12 @@ Why matching per segment instead of trusting the model's speaker groups: see [do
 ## Privacy
 
 - Audio, voiceprints and transcripts stay on your laptop. The git ignore rules keep `data/`, `private/`, `table.toml` and audio files out of the repo.
-- What leaves the machine is transcript text, sent to Claude Code: for who is talking, the roles, the shared-line check, a summary, the overview, a write-up of a person, a recap, and the passages that fit a question you ask. The continuity check, if you set it up, also sends notes (see below). Skip it by not installing Claude Code.
+- What leaves the machine is transcript text, sent to Claude Code: for who is talking, the roles, the shared-line check, a summary, the overview, a write-up of a person, a recap, and the passages that fit a question you ask. The continuity check and reputation, if you set them up, also send notes (see below). Skip it by not installing Claude Code.
 - The Hugging Face token is read from the `HF_TOKEN` environment variable and never printed.
 - Models are downloaded from Hugging Face, once.
 - Usage telemetry is off: pyannote 4.x would otherwise send usage metrics to `otel.pyannote.ai` by default, so tablescribe sets `PYANNOTE_METRICS_ENABLED=false` and `HF_HUB_DISABLE_TELEMETRY=1` before the models load. A value you set yourself is left alone.
 
-- The continuity check is the only part that sends your own notes, and only from folders you choose. Left out on this computer first: lines tagged `#dm-only` with everything under them, sections headed as secret, comments, and whole notes tagged that way. A secret you have not marked would be sent. Notes about things nobody mentioned are not sent, and no note is ever changed.
+- The continuity check and reputation are the only parts that send your own notes, and only from folders you choose. Reputation sends the opening of each faction's note and the members you have saved, never a member marked secret or a deed the faction does not know about. Left out on this computer first: lines tagged `#dm-only` with everything under them, sections headed as secret, comments, and whole notes tagged that way. A secret you have not marked would be sent. The continuity check does not send notes about things nobody mentioned, and changes no note. Reputation writes only when you click: to its own note, and one section on each faction note if you ask for it. The old version is kept in `data/obsidian-backups` first.
 
 ## Setup
 
@@ -124,6 +125,7 @@ tablescribe brief                               # where things stand, from every
 tablescribe ask "What did Karl promise us?"     # an answer with the lines it rests on (sends the passages that fit to Claude)
 tablescribe recap                               # draft a recap of the last session to share (text only, to Claude)
 tablescribe continuity                          # where your notes and what was said cannot both be true (see Privacy)
+tablescribe reputation s04                      # suggest how factions' views of the characters changed (text only, to Claude)
 tablescribe wrapup s04                          # after a review: update the summary, people pages, brief and recap
 tablescribe backup --to E:/backups              # zip up names, answers and transcripts, not the recordings
 tablescribe send s04                            # save the transcript as a note in your Obsidian vault (text only)
@@ -134,6 +136,16 @@ tablescribe glossary import path/to/vault       # add note names to the glossary
 ```
 
 Output goes under `data/sessions/<id>/`. Every stage saves its result, so rerunning a command after an interruption picks up where it stopped. `--force` redoes the heavy stages and keeps your review answers on the lines they belong to; a line whose words changed in the redo loses its old answer rather than passing it to a different line.
+
+### Reputation in Obsidian
+
+Set the note's place under Settings on the page, or as `reputation` in `table.toml`. The DM Focus plugin (0.3.1) can show the same standings on its cards, with a button for when a faction finds something out:
+
+```
+python obsidian/install.py "path/to/vault/.obsidian/plugins/dm-focus" --backups path/to/backups
+```
+
+It keeps the old files, never touches the plugin's settings, and changes nothing if it meets a version it does not know. While DM Focus hides secrets, standings are hidden in the panel and blurred in the notes. Without the plugin, or with its blur setting off, the note is readable by anyone who sees the screen.
 
 ## Speed
 
