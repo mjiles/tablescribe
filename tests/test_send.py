@@ -7,7 +7,7 @@ from tablescribe.archive import Session
 from tablescribe.cli import app as cli_app
 from tablescribe.config import TableConfig, load_table_config, save_glossary
 from tablescribe.models import Segment, save_json
-from tablescribe.send import SendError, parts_of, send
+from tablescribe.send import SendError, clock_in, parts_of, place, send
 
 
 def rec(data, sid, person="Dana", seconds=60, labeled=True, **kw):
@@ -111,3 +111,21 @@ def test_the_command(tmp_path):
     assert "already up to date" in CliRunner().invoke(cli_app, ["send", "s04", *args]).output
     r = CliRunner().invoke(cli_app, ["send", "s99", *args])
     assert r.exit_code == 1
+
+
+def test_times_run_on_over_parts_and_back(table):
+    data, cfg = table
+    for sid in ("s05-p1", "s05-p2"):
+        rec(data, sid)
+    assert clock_in(data, "s05-p2", 30.0, cfg) == "0:01:30" and clock_in(data, "s05-p1", 5.0, cfg) == "0:00:05"
+    assert place(data, 5, "0:01:30", cfg) == ("s05-p2", 30.0) and place(data, 5, "0:00:05", cfg) == ("s05-p1", 5.0)
+    assert place(data, 9, "0:01:30", cfg) is None and place(data, 5, "", cfg) is None
+
+
+def test_a_missing_recording_gives_no_time_instead_of_a_wrong_one(table):
+    data, cfg = table
+    for sid in ("s05-p1", "s05-p2"):
+        rec(data, sid)
+    (data / "sessions" / "s05-p1" / "audio.wav").unlink()
+    assert clock_in(data, "s05-p2", 30.0, cfg) == "" and clock_in(data, "s05-p1", 5.0, cfg) == "0:00:05"
+    assert place(data, 5, "0:01:30", cfg) is None

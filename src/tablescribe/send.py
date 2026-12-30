@@ -81,6 +81,54 @@ def groups(data: Path, cfg: TableConfig) -> list[tuple[str, list[str]]]:
     return sorted(out, key=when) if any(session_number(g[1][0]) is None for g in out) else out
 
 
+def _length(data: Path, sid: str) -> float:
+    return sf.info(str(Session(Path(data) / "sessions" / sid).audio)).duration
+
+
+def _starts(data: Path, number: int, order: list[str]) -> list[tuple[str, float]]:
+    """Where each part begins in the joined session note, as far as the recordings are there."""
+    out, offset = [], 0.0
+    for sid in parts_of(data, f"s{number}", order):
+        out.append((sid, offset))
+        try:
+            offset += _length(data, sid)
+        except (OSError, RuntimeError):
+            break       # a wrong time is worse than none
+    return out
+
+
+def clock_in(data: Path, sid: str, start: float, cfg: TableConfig) -> str:
+    """The time in the joined session note, "1:02:03"; empty if it cannot be known."""
+    number = session_number(sid)
+    if number is None:
+        return ""
+    offset = dict(_starts(data, number, cfg.part_order)).get(sid)
+    if offset is None:
+        return ""
+    t = int(start + offset)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
+def place(data: Path, number: int, clock: str, cfg: TableConfig) -> tuple[str, float] | None:
+    """The recording, and the time in it, behind a time in the joined session note."""
+    m = re.fullmatch(r"(\d+):(\d\d):(\d\d)", clock)
+    if not m or not (Path(data) / "sessions").is_dir():
+        return None
+    t = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+    starts = _starts(data, number, cfg.part_order)
+    fits = [(sid, at) for sid, at in starts if at <= t]
+    if not fits:
+        return None
+    sid, at = fits[-1]
+    try:
+        if (sid, at) == starts[-1] and t > at + _length(data, sid) + 1:
+            return None
+    except (OSError, RuntimeError):
+        if len(parts_of(data, f"s{number}", cfg.part_order)) > len(starts):
+            return None
+    return sid, t - at
+
+
 def note_text(data: Path, number: int | None, parts: list[str], word: str = "Session") -> str:
     name = f"{word} {number}" if number is not None else title_for(parts[0], word)
     out = ["---", "type: transcript", *([f"session: {number}"] if number is not None else []),
@@ -97,7 +145,7 @@ def note_text(data: Path, number: int | None, parts: list[str], word: str = "Ses
                 for s in load_segments(sess.labeled_json)]
         out += [to_markdown(segs)]
         if i < len(parts):
-            offset += sf.info(str(sess.audio)).duration
+            offset += _length(data, sid)
     return "\n".join(out)
 
 
