@@ -673,3 +673,11 @@ def test_only_real_folders_of_notes_are_kept(app, tmp_path):
     assert app.change_settings({"set": {"notes": [str(tmp_path / "notes"), " "]}})["notes"] == [str(tmp_path / "notes")]
     with pytest.raises(Problem):
         app.change_settings({"set": {"notes": [str(tmp_path / "gone")]}})
+
+
+def test_the_page_can_tell_which_run_it_belongs_to(app, web):
+    with app.lock:      # busy is not the same as stopped
+        status, out = web("GET", "/api/alive")
+    run = json.loads(out)["run"]
+    assert status == 200 and f'const RUN = "{run}"' in web.page
+    assert run and run != web.key["X-Key"]

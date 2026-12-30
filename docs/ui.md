@@ -35,6 +35,8 @@ Not in the page: glossary import and batch runs. Those stay commands.
 - **Reputation** (games) keeps each character's standing with each faction, from -10 to +10, in one note in the vault. It suggests changes from what was said, each with a reason and its line. Nothing counts until the host accepts it, and a deed the faction has not heard of waits until it is found out. Every change is its own bullet, so the note can be audited. Changes made in Obsidian win.
 - **Continuity** puts a note's words next to what was said where both cannot be true. Settled ones stay away.
 
+If tablescribe stops while the page is open, the page says so within a few seconds: a red bar across the top, everything else greyed out, and a red mark and "Stopped" on the browser tab. When tablescribe is back the page reloads by itself, unless something was typed on it; then it asks first.
+
 ## Look
 
 Black on white (or the reverse), square corners, plain text for navigation. Colour means a person and nothing else; yellow marks a place. The transcript is set like a script: times in the margin, a name only when the speaker changes, table talk in grey. The strip above it shows who talked when and works as a slider, with the mouse or the arrow keys.

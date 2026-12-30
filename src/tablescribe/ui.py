@@ -999,9 +999,9 @@ _ACTIONS = {"review-start": App.review_start, "review-finish": App.review_finish
 
 
 def make_server(app: App, port: int) -> ThreadingHTTPServer:
-    key = secrets.token_urlsafe(24)
+    key, run = secrets.token_urlsafe(24), secrets.token_hex(8)     # the run is no secret: see /api/alive
     page = (Path(__file__).with_name("ui.html").read_text(encoding="utf-8")
-            .replace("__KEY__", key))
+            .replace("__KEY__", key).replace("__RUN__", run))
     policy = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                     "connect-src 'self'; media-src 'self' blob:; img-src data:; base-uri 'none'; "
                     "form-action 'none'; frame-ancestors 'none'")
@@ -1071,6 +1071,8 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
             if not parts:
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if parts == ["api", "alive"]:   # without the lock: busy is not stopped
+                return self._json({"run": run})
             if parts == ["api", "state"]:
                 with app.lock:
                     out = app.state()

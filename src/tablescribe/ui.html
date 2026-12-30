@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tablescribe</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='1' fill='%23191919'/%3E%3Cpath d='M3 5h5M9 8h4M3 11h7' stroke='%23ffd84d' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="icon" id="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3CclipPath id='c'%3E%3Crect width='16' height='16' rx='3.3'/%3E%3C/clipPath%3E%3Cg clip-path='url(%23c)'%3E%3Cpath fill='%230f4542' d='M0 0h16v16H0z'/%3E%3Cpath stroke='%236fdcc0' stroke-width='2' stroke-linecap='round' d='M2 8v2M5 5v8M8 7.5v3'/%3E%3Cpath fill='%23fbf6ec' d='M10.0 13.0 11.1 12.5 12.1 12.0 12.9 11.5 13.6 10.9 14.2 10.3 14.6 9.8 15.0 7.9 12.7 6.4 11.1 7.4 10.7 8.1 10.4 8.8 10.2 9.7 10.1 10.7 10.0 11.8 10.0 13.0zM13.2 5.4 15.6 7.0 21.4 -2.0 19.0 -3.5z'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 /* Paper and ink. Colour is kept for people, and yellow for what is marked. */
 :root {
@@ -36,6 +36,12 @@ button.plain:hover { text-decoration-color: var(--ink); text-decoration-thicknes
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 input[type=search], input[type=text], input:not([type]), textarea, .tools select { border: 1px solid var(--soft); background: var(--bg); padding: 6px 9px; }
 
+body.stopped { display: flex; flex-direction: column; height: 100vh; }
+body.stopped .app { flex: 1; min-height: 0; height: auto; filter: grayscale(1); opacity: .45; }
+#stopped { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; padding: 14px 24px; background: var(--bad); color: var(--bg); }
+#stopped b { font-size: 20px; }
+#stopped button { border-color: var(--bg); }
+#stopped button:hover { background: var(--bg); color: var(--bad); }
 .app { display: grid; grid-template-columns: 228px minmax(0, 1fr); height: 100vh; }
 nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: 20px 0 14px; }
 nav h1 { font: 700 19px/1 var(--face); letter-spacing: -.01em; margin: 0 20px 18px; }
@@ -228,6 +234,7 @@ dialog input { width: 100%; }
 </style>
 </head>
 <body>
+<div role="alert"><div id="stopped" hidden></div></div>
 <div class="app">
   <nav aria-label="Main">
     <h1>tablescribe</h1>
@@ -263,6 +270,7 @@ dialog input { width: 100%; }
 // a moment is linked once, however many points of it were used
 const once = refs => refs.filter((f, i) => i === refs.findIndex(g => g.session === f.session && Math.floor(g.start) === Math.floor(f.start)));
 const KEY = "__KEY__";
+const RUN = "__RUN__";
 const $ = id => document.getElementById(id);
 const main = $("main"), audio = $("audio");
 let state = null, current = null, script = null, openId = null, view = "";
@@ -293,11 +301,39 @@ async function api(path, body) {
   try {
     r = await fetch("/api/" + path, body === undefined ? {} :
       {method: "POST", headers: {"X-Key": KEY, "Content-Type": "application/json"}, body: JSON.stringify(body)});
-  } catch { throw new Error("tablescribe is not running. Start it again with: tablescribe ui"); }
+  } catch { check(); throw new Error("tablescribe did not answer. Nothing was saved."); }
   const data = await r.json();
   if (!r.ok) throw new Error(data.error);
   return data;
 }
+
+/* ---- still there? ---- */
+const GOOD = $("icon").href, BAD = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23b3201a'/%3E%3Cpath d='M16 7v11' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='25' r='2.8' fill='%23fff'/%3E%3C/svg%3E";
+let gone = "", typed = false, checking = false, beat;
+document.addEventListener("input", e => { if (e.target.type !== "search") typed = true; });
+function sayGone(what) {
+  if (gone === what) return;
+  gone = what;
+  document.body.classList.toggle("stopped", !!what); $("stopped").hidden = !what;
+  $("icon").href = what ? BAD : GOOD; document.title = {stopped: "Stopped \u2013 tablescribe", back: "Reload \u2013 tablescribe"}[what] || "tablescribe";
+  $("stopped").replaceChildren(...(what === "stopped" ? [el("b", {}, "tablescribe has stopped"), el("span", {}, "Nothing you do on this page is saved. Open tablescribe again from its icon, or with: tablescribe ui")]
+    : what ? [el("b", {}, "tablescribe is running again"), el("span", {}, "This page is from before it stopped. Copy anything you typed and did not save, then reload."), el("button", {onclick: () => location.reload()}, "Reload")] : []));
+}
+async function whichRun() {
+  try { return (await (await fetch("/api/alive", {signal: AbortSignal.timeout(8000)})).json()).run || "another"; } catch { return null; }
+}
+async function check() {
+  if (checking) return;
+  checking = true; clearTimeout(beat);
+  let run = await whichRun();
+  if (!run && !gone) { await new Promise(r => setTimeout(r, 1000)); run = await whichRun(); }  // one miss is not enough
+  if (!run) { stopSound(); sayGone("stopped"); }
+  else if (run !== RUN) { if (!typed) return location.reload(); sayGone("back"); }
+  else if (gone) { sayGone(""); refresh(); }
+  checking = false; beat = setTimeout(check, gone ? 2000 : 5000);
+}
+for (const [on, what] of [[document, "visibilitychange"], [window, "focus"], [window, "pageshow"]]) on.addEventListener(what, () => { if (!document.hidden) check(); });
+
 const on = (sid, what, body) => api(`sessions/${encodeURIComponent(sid)}/${what}`, body);
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
 const color = p => { const i = state.people.indexOf(p); return i < 0 ? "var(--soft)" : `var(--p${i % 8})`; };
@@ -345,7 +381,7 @@ async function refresh(data) {
   try {
     state = data || await api("state");
     drawList(); await show();
-  } catch (e) { toast(e.message); }
+  } catch (e) { if (!gone) toast(e.message); }
   timer = setTimeout(refresh, state?.working ? 3000 : 20000);
 }
 async function go(sid) {
@@ -1428,7 +1464,7 @@ $("adder").querySelector("form").addEventListener("submit", e => {
 });
 
 current = decodeURIComponent(location.hash.slice(1)) || null;
-refresh();
+refresh(); beat = setTimeout(check, 5000);
 </script>
 </body>
 </html>
