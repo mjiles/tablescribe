@@ -1,0 +1,317 @@
+[
+ {
+  "name": "boundary -10",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -10: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -10,
+     "standing": "Hostile",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary -7",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -7: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -7,
+     "standing": "Hostile",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary -6",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -6: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -6,
+     "standing": "Wary",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary -3",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -3: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -3,
+     "standing": "Wary",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary -2",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -2: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -2,
+     "standing": "Neutral",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 0",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +0: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 0,
+     "standing": "Neutral",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 2",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +2: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 2,
+     "standing": "Neutral",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 3",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +3: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 3,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 6",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +6: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 6,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 7",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +7: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 7,
+     "standing": "Trusted",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "boundary 10",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +10: a reason\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 10,
+     "standing": "Trusted",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "held at the top on the way",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +8: a\n\t- [Session 2] +8: b\n\t- [Session 3] -4: c\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 6,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "held at the bottom on the way",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -8: a\n\t- [Session 2] -8: b\n\t- [Session 3] +4: c\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -6,
+     "standing": "Wary",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "secret deed does not count",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] -1: a\n\t- not known yet: [Session 2] -4: b #dm-only\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -1,
+     "standing": "Neutral",
+     "secret": 1
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "spaces, no session, no reason, no sign",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n    - 3\n    - [Session 2] 1 (3 to 4)\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 4,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "windows line endings",
+  "text": "# Reputation #dm-only\r\n\r\n## Harbor Guard\r\n- [[Bram]]: 0 Neutral\r\n\t- [Session 1] -3 (0 to -3): a (0:01:02)\r\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": -3,
+     "standing": "Wary",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "link with a label",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram Holloway|Bram]]: 0 Neutral\n\t- [Session 1] +4: a\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram Holloway": {
+     "total": 4,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "a note nested under a deed",
+  "text": "# Reputation #dm-only\n\n## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 1] +4: a\n\t\t- my own thought\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 4,
+     "standing": "Liked",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": []
+ },
+ {
+  "name": "a typo is reported and the other faction still counts",
+  "text": "## Harbor Guard\n- [[Bram]]: 0 Neutral\n\t- [Session 3] -x: typo\n\n## Bakers\n- [[Bram]]: 0 Neutral\n\t- [Session 3] +1: bought bread\n",
+  "factions": {
+   "Harbor Guard": {
+    "Bram": {
+     "total": 0,
+     "standing": "Neutral",
+     "secret": 0
+    }
+   },
+   "Bakers": {
+    "Bram": {
+     "total": 1,
+     "standing": "Neutral",
+     "secret": 0
+    }
+   }
+  },
+  "members": {},
+  "broken": [
+   [
+    "Harbor Guard",
+    3
+   ]
+  ]
+ },
+ {
+  "name": "an NPC in two factions, one secret",
+  "text": "## Members\n- [[Finch]]: Harbor Guard\n- [[Finch]]: [[Smugglers]] #dm-only\n",
+  "factions": {},
+  "members": {
+   "Finch": [
+    [
+     "Harbor Guard",
+     false
+    ],
+    [
+     "Smugglers",
+     true
+    ]
+   ]
+  },
+  "broken": []
+ }
+]
