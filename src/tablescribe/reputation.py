@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 LOW, HIGH = -10, 10
-EMPTY = "---\ntype: reputation\n---\n# Reputation #dm-only\n\n## Members\n"
+EMPTY = "---\ntype: reputation\ncssclasses: [dmf-secret]\n---\n# Reputation #dm-only\n\n## Members\n"   # the class lets DM Focus blur it
 _HEAD = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _WHO = re.compile(r"^[-*+]\s+\[\[([^\]|#]+)(?:[|#]([^\]]*))?\]\]\s*:?\s*(.*)$")
 _BULLET = re.compile(r"^(\s+)[-*+]\s+(.*)$")

@@ -1,0 +1,13 @@
+
+.dm-focus-rep { line-height: 1.4; padding: 2px 0; }
+.dm-focus-rep b { font-weight: 600; }
+.dm-focus-rep-why { color: var(--dmf-mute); }
+.dm-focus-rep-secret { color: var(--dmf-secret-ink); }
+.dm-focus-rep-form textarea { width: 100%; }
+.dm-focus-rep-form label { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+.dm-focus-rep-form input { width: 90px; }
+.dm-focus-rep-error { color: var(--text-error); min-height: 1.4em; }
+body.dmf-safe .dm-focus-rep { display: none; }
+body.dmf-blur .dmf-secret :is(.markdown-preview-sizer, .cm-content, .metadata-container),
+body.dmf-blur .internal-embed[src*="Reputation#"],
+body.dmf-blur .markdown-embed[src*="Reputation#"] { filter: blur(6px); user-select: none; }
