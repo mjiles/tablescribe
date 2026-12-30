@@ -19,7 +19,7 @@ TRIES = 3
 _HEADING = re.compile(r"^#{1,6}\s+Reputation\b", re.I | re.M)
 
 
-class VaultError(Exception):
+class VaultError(RuntimeError):
     """An expected failure, shown to the user as is."""
 
 

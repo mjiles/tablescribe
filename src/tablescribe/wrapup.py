@@ -6,13 +6,15 @@ import time
 from pathlib import Path
 
 from tablescribe.archive import Session
-from tablescribe.brief import _load, _save, is_outdated, load_brief, write_brief
+from tablescribe.brief import _load, _save, is_outdated, load_brief, recordings, write_brief
 from tablescribe.config import TableConfig
 from tablescribe.models import Segment, load_segments
 from tablescribe.people import write_person
 from tablescribe.pipeline import finish_session
 from tablescribe.recap import write_recap
+from tablescribe.reputation_suggest import suggest
 from tablescribe.roles import ClaudeRunner
+from tablescribe.send import session_number
 from tablescribe.spotlight import HERE_LINES
 from tablescribe.summary import line_at, load_summary, summarize
 from tablescribe.voices import VoiceLibrary
@@ -78,7 +80,7 @@ def load_steps(data: Path) -> dict | None:
 def bring_up_to_date(data: Path, cfg: TableConfig, sid: str, runner: ClaudeRunner,
                      lib: VoiceLibrary) -> list[dict]:
     """Roles that are missing (a new speaker has none), then the summary, a page for everyone
-    who was there, the brief, and a draft recap. One that fails does not stop the others."""
+    who was there, the brief, a draft recap, and suggestions for the reputation note. One that fails does not stop the others."""
     data = Path(data)
     sess = Session(data / "sessions" / sid)
     segments = load_segments(sess.labeled_json)
@@ -110,10 +112,15 @@ def bring_up_to_date(data: Path, cfg: TableConfig, sid: str, runner: ClaudeRunne
     def recap() -> bool:
         write_recap(data, cfg, runner)
         return True
+
+    def reputation() -> bool:
+        parts = [s for s in recordings(data, cfg) if s == sid or session_number(s) == session_number(sid) is not None]
+        return any([suggest(data, cfg, runner, s) for s in parts])
     todo = [*([("Missing roles", fill_roles)] if cfg.game else []), ("Summary", summary),
             *((cfg.players[p] or p, lambda p=p: person(p)) for p in here),
             (cfg.words.overview if not cfg.game else "Brief for the DM", brief),
-            ("Previously on" if cfg.game else "Recap", recap)]
+            ("Previously on" if cfg.game else "Recap", recap),
+            *([("Reputation", reputation)] if cfg.game and cfg.reputation else [])]
     steps = [{"name": n, "state": "waiting"} for n, _ in todo]
 
     def save() -> None:

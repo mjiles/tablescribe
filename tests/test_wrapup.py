@@ -88,3 +88,19 @@ def test_only_a_game_has_roles_to_fill_in(sess, tmp_path, monkeypatch):
     monkeypatch.setattr(W, "finish_session", lambda *a: pytest.fail("no roles outside a game"))
     steps = W.bring_up_to_date(tmp_path, TableConfig(kind="meeting", host="Dana", players={"Robin": ""}), "s04", None, None)
     assert steps[0]["name"] == "Summary"
+
+
+def test_reputation_comes_last_for_every_part_and_only_when_it_is_set_up(sess, tmp_path, monkeypatch):
+    save_json(tmp_path / "sessions" / "s04-p2" / "labeled.json", [Segment(0, 0.0, 4.0, "Hi.", "A", person="Robin")])
+    save_json(tmp_path / "sessions" / "s05" / "labeled.json", [Segment(0, 0.0, 4.0, "Hi.", "A", person="Robin")])
+    seen = []
+    quiet(monkeypatch, seen)
+    monkeypatch.setattr(W, "finish_session", lambda *a: None)
+    monkeypatch.setattr(W, "suggest", lambda d, c, r, sid: seen.append(sid) or (sid == "s04"))
+    assert "Reputation" not in [s["name"] for s in W.bring_up_to_date(tmp_path, CFG, "s04", None, None)]
+    cfg = TableConfig(kind="game", host="Dana", players=CFG.players, reputation=str(tmp_path / "R.md"))
+    steps = W.bring_up_to_date(tmp_path, cfg, "s04", None, None)
+    assert steps[-1] == {"name": "Reputation", "state": "done"} and seen[-2:] == ["s04", "s04-p2"]
+    monkeypatch.setattr(W, "suggest", lambda *a: (_ for _ in ()).throw(RuntimeError("no luck")))
+    steps = W.bring_up_to_date(tmp_path, cfg, "s04", None, None)
+    assert steps[-1]["state"] == "failed" and steps[-2]["state"] == "done"

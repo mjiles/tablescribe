@@ -516,6 +516,24 @@ def continuity(data: Path = DataOpt, table: Path = TableOpt) -> None:
 
 @app.command()
 @_guard
+def reputation(session: str = typer.Argument(None), data: Path = DataOpt, table: Path = TableOpt) -> None:
+    """Suggest how factions now see each character. Reads every recording unless you name one."""
+    from tablescribe.reputation_suggest import suggest, suggest_all
+
+    ctx = _ctx(data, table)
+    if not ctx.cfg.game:
+        raise CliError("Reputation is only for games.")
+    if not ctx.cfg.reputation:
+        raise CliError("Choose where the reputation note goes in Settings first.")
+    if session:
+        _existing(ctx, session, "labeled")
+    new = _written(ctx, lambda r: suggest(ctx.data, ctx.cfg, r, session) if session
+                   else suggest_all(ctx.data, ctx.cfg, r))
+    typer.echo(f"{new} new suggestion{'' if new == 1 else 's'}. Open the Reputation page to decide.")
+
+
+@app.command()
+@_guard
 def wrapup(session: str, data: Path = DataOpt, table: Path = TableOpt) -> None:
     """After a review: fill in missing roles, then bring the summary, player pages, brief and recap up to date."""
     from tablescribe.wrapup import bring_up_to_date
